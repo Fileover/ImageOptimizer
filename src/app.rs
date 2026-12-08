@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const APP_NAME: &str = "ImageOptimizer";
@@ -82,6 +82,7 @@ pub fn formats_text() -> &'static str {
 struct Job {
     input: InputFile,
     dest: PathBuf,
+    size: u64,
 }
 
 /// Maps a recognized output file extension to a [`TargetFormat`].
@@ -108,9 +109,10 @@ fn is_single_file_output(input: &Path, output: &Path) -> bool {
     output.is_file() || output.extension().is_some()
 }
 
-/// Reads up to 32 bytes and identifies the format by signature.
-fn sniff(p: &Path) -> Option<Format> {
+/// Reads up to 32 bytes and identifies the format by signature along with file size.
+fn sniff(p: &Path) -> Option<(Format, u64)> {
     let mut f = std::fs::File::open(long_path(p)).ok()?;
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut buf = [0u8; 32];
     let mut n = 0;
     while n < buf.len() {
@@ -120,7 +122,7 @@ fn sniff(p: &Path) -> Option<Format> {
             Err(_) => return None,
         }
     }
-    identify(&buf[..n])
+    identify(&buf[..n]).map(|fmt| (fmt, size))
 }
 
 pub fn run(cli: &Cli) -> i32 {
@@ -208,10 +210,10 @@ fn execute(mut settings: Settings) -> Result<i32> {
     let mut ignored = 0usize;
     for c in candidates {
         // Files without an image signature are ignored silently in directories, but reported when named explicitly.
-        let Some(src) = sniff(&c.path) else {
+        let Some((src, size)) = sniff(&c.path) else {
             if single_file {
                 let dest = if single_file_output { settings.output.clone() } else { PathBuf::new() };
-                jobs_list.push(Job { dest, input: c });
+                jobs_list.push(Job { dest, input: c, size: 0 });
             } else {
                 tracing::debug!("ignored (no image signature): {}", c.path.display());
                 ignored += 1;
@@ -234,7 +236,7 @@ fn execute(mut settings: Settings) -> Result<i32> {
             };
             planner.plan(&dir, &c.path, &ext)
         };
-        jobs_list.push(Job { input: c, dest });
+        jobs_list.push(Job { input: c, dest, size });
     }
     tracing::info!("{} candidate files, {} image jobs, {} ignored", total_candidates, jobs_list.len(), ignored);
 
@@ -245,7 +247,13 @@ fn execute(mut settings: Settings) -> Result<i32> {
 
     // ---- scheduling
     let cpus = scheduler::logical_cpus();
-    let plan = scheduler::plan(jobs_list.len(), settings.jobs, settings.threads, cpus, scheduler::available_memory_mb());
+    // Skip OS memory polling when job count is fixed or capped at 1.
+    let mem_mb = if jobs_list.len() <= 1 || settings.jobs.is_some() {
+        u64::from(u32::MAX)
+    } else {
+        scheduler::available_memory_mb()
+    };
+    let plan = scheduler::plan(jobs_list.len(), settings.jobs, settings.threads, cpus, mem_mb);
     if plan.oversubscribed {
         tracing::warn!(
             "jobs ({}) x threads ({}) exceeds the {} logical processors: the machine will be oversubscribed",
@@ -284,35 +292,50 @@ fn execute(mut settings: Settings) -> Result<i32> {
     }
 
     // ---- processing
+    let total = jobs_list.len();
+    let active_jobs = plan.jobs.min(total).max(1);
+    // Size pool to active_jobs * threads so OxiPNG uses plan.threads even when jobs == 1.
+    let pool_threads = active_jobs.saturating_mul(plan.threads).max(1);
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(plan.jobs)
+        .num_threads(pool_threads)
         .thread_name(|i| format!("worker-{i}"))
         .build()
         .map_err(|e| Error::Invalid(format!("cannot create thread pool: {e}")))?;
     let done = AtomicUsize::new(0);
-    let total = jobs_list.len();
     let print_lock = Mutex::new(());
     let threads = plan.threads as i32;
-    let results: Vec<FileResult> = pool.install(|| {
-        jobs_list
-            .par_iter()
-            .map(|job| {
-                if cancel.load(Ordering::Relaxed) {
-                    let mut r = process_cancelled(&settings, &job.input);
-                    r.error = Some("cancelled before start".into());
-                    return r;
-                }
-                let dest = job.dest.clone();
-                let r = process_file(&settings, &job.input, &|_, _| dest.clone(), threads, &cancel);
-                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if !settings.quiet {
-                    let _g = print_lock.lock().unwrap_or_else(|p| p.into_inner());
-                    println!("{}", progress_line(n, total, &r));
-                }
-                r
-            })
-            .collect()
-    });
+    let run_job = |job: &Job| -> FileResult {
+        if cancel.load(Ordering::Relaxed) {
+            let mut r = process_cancelled(&settings, &job.input);
+            r.error = Some("cancelled before start".into());
+            return r;
+        }
+        let dest = job.dest.clone();
+        let r = process_file(&settings, &job.input, &|_, _| dest.clone(), threads, &cancel);
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if !settings.quiet {
+            let _g = print_lock.lock().unwrap_or_else(|p| p.into_inner());
+            println!("{}", progress_line(n, total, &r));
+        }
+        r
+    };
+    let results: Vec<FileResult> = if active_jobs == 1 {
+        pool.install(|| jobs_list.iter().map(&run_job).collect())
+    } else {
+        // LPT scheduling (largest first) avoids tail stalls; results keep discovery order for reports.
+        let mut order: Vec<usize> = (0..total).collect();
+        order.sort_by(|&a, &b| jobs_list[b].size.cmp(&jobs_list[a].size));
+        let next = AtomicUsize::new(0);
+        let slots: Vec<OnceLock<FileResult>> = (0..total).map(|_| OnceLock::new()).collect();
+        pool.install(|| {
+            (0..active_jobs).into_par_iter().with_max_len(1).for_each(|_| loop {
+                let pos = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&idx) = order.get(pos) else { break };
+                let _ = slots[idx].set(run_job(&jobs_list[idx]));
+            });
+        });
+        slots.into_iter().map(|s| s.into_inner().expect("every job ran")).collect()
+    };
 
     let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
     let summary = Summary::compute(&results, wall_ms);

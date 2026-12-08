@@ -402,6 +402,45 @@ fn jobs_and_threads_are_accepted_and_reported() {
 }
 
 #[test]
+fn lpt_batch_with_multi_thread_pool_preserves_report_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("in");
+    let output = tmp.path().join("out");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("a_small.png"), write_png(&pattern(8, 8, 3, 8), &Default::default()).unwrap()).unwrap();
+    std::fs::write(input.join("m_medium.png"), write_png(&pattern(32, 32, 3, 8), &Default::default()).unwrap()).unwrap();
+    std::fs::write(input.join("z_large.png"), write_png(&pattern(96, 96, 3, 8), &Default::default()).unwrap()).unwrap();
+
+    let o = run(&[
+        "--input",
+        input.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+        "--format",
+        "png",
+        "--no-zopfli",
+        "--png-preset",
+        "1",
+        "--jobs",
+        "2",
+        "--threads",
+        "2",
+        "--quiet",
+        "--report",
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("Reports/report.json")).unwrap()).unwrap();
+    let names: Vec<String> = json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| Path::new(f["source"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["a_small.png", "m_medium.png", "z_large.png"]);
+}
+
+#[test]
 fn reports_are_opt_in_and_have_per_stage_timings_and_csv_header() {
     let f = fixture_dir();
     assert_eq!(run(&base(&f, &["--format", "png", "--no-zopfli"])).status.code(), Some(0));

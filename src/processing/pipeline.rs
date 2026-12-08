@@ -313,8 +313,13 @@ fn run_file(
     res.codec_settings = encoded.settings.clone();
     res.notes.extend(encoded.notes.iter().cloned());
 
-    // ---- verify (before anything is written)
-    if settings.verify {
+    // ---- keep-original decision (only for same-format optimization without resize)
+    let keep_original = !resized && src == dst && encoded.bytes.len() >= bytes.len() && !settings.keep_larger;
+
+    // ---- verify (before anything is written; skipped when the unchanged source will be copied)
+    if keep_original {
+        res.verification = Verification::ByteIdentical;
+    } else if settings.verify {
         let t = Instant::now();
         res.verification = verify_route(
             &ctx,
@@ -332,10 +337,9 @@ fn run_file(
     }
     check_cancel(cancel)?;
 
-    // ---- keep-original decision (only for same-format optimization without resize)
     let mut payload: &[u8] = &encoded.bytes;
     res.status = Status::Written;
-    if !resized && src == dst && encoded.bytes.len() >= bytes.len() && !settings.keep_larger {
+    if keep_original {
         payload = &bytes;
         res.status = Status::KeptOriginal;
         res.notes.push(format!(
@@ -343,7 +347,6 @@ fn run_file(
             encoded.bytes.len(),
             bytes.len()
         ));
-        res.verification = Verification::ByteIdentical;
     } else if !resized && src != dst && encoded.bytes.len() >= bytes.len() {
         res.notes.push("converted file is larger than the source (format conversion was requested, so it was written)".into());
     }

@@ -198,7 +198,7 @@ pub fn verify_pixels(ctx: &Ctx, expected: &Raster, out: &[u8], was_lossless: boo
     if !was_lossless {
         return Ok(Verification::DecodableOnly);
     }
-    if dec.raster.to_rgba16()? != expected.to_rgba16()? {
+    if !dec.raster.pixels_equal(expected) {
         return Err(Error::Verification("decoded JPEG XL samples differ from the source samples".into()));
     }
     Ok(Verification::PixelIdentical)

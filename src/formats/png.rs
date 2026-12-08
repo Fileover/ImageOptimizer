@@ -7,9 +7,8 @@
 use super::{Ctx, Encoded, Verification};
 use crate::engines::oxipng::{self, PngOptions};
 use crate::errors::{Error, Result};
-use crate::image::color::{visible_pixels_equal, Raster};
+use crate::image::color::Raster;
 use crate::image::decoder::{decode, DecodeLimits};
-use crate::image::encoder::write_png;
 use crate::image::identification::{apng_info, png_chunks, Format};
 use crate::image::metadata::Metadata;
 
@@ -58,7 +57,7 @@ pub fn optimize(ctx: &Ctx, src: &[u8]) -> Result<Encoded> {
     Ok(Encoded { bytes, lossless: true, settings: describe(&o), notes })
 }
 
-/// Pixel -> PNG conversion: write an initial PNG, then optimize it with OxiPNG.
+/// Pixel -> PNG conversion: optimize directly from raw samples via `oxipng::RawImage`.
 pub fn encode(ctx: &Ctx, r: &Raster, meta: &Metadata) -> Result<Encoded> {
     let mut m = meta.clone();
     m.apply_strip(ctx.settings.strip_metadata, ctx.settings.strip_icc);
@@ -69,9 +68,8 @@ pub fn encode(ctx: &Ctx, r: &Raster, meta: &Metadata) -> Result<Encoded> {
             m.xmp = None;
         }
     }
-    let initial = write_png(r, &m)?;
     let o = options(ctx);
-    let bytes = oxipng::optimize(&initial, &o)?;
+    let bytes = oxipng::encode_raw(r, &m, &o)?;
     Ok(Encoded { bytes, lossless: true, settings: describe(&o), notes })
 }
 
@@ -86,15 +84,13 @@ pub fn verify_raster(ctx: &Ctx, expected: &Raster, out: &[u8]) -> Result<Verific
     if got.width != expected.width || got.height != expected.height {
         return Err(Error::Verification("decoded PNG dimensions differ from the source".into()));
     }
-    let a = got.to_rgba16()?;
-    let b = expected.to_rgba16()?;
     if ctx.settings.optimize_alpha {
-        if !visible_pixels_equal(&a, &b) {
+        if !got.visible_pixels_equal(expected) {
             return Err(Error::Verification("decoded PNG visible pixels or alpha channel differ from the source".into()));
         }
         Ok(Verification::VisiblePixelsIdentical)
     } else {
-        if a != b {
+        if !got.pixels_equal(expected) {
             return Err(Error::Verification("decoded PNG pixels differ from the source pixels".into()));
         }
         Ok(Verification::PixelIdentical)

@@ -176,6 +176,32 @@ fn corrupt_png_is_an_error() {
 }
 
 #[test]
+fn raw_encode_preserves_pixels_and_metadata_across_layouts() {
+    let s = s_fast();
+    let c = ctx(&s);
+    let mut m = metadata(1);
+    m.icc = Some(fixture_icc());
+    for (ch, depth) in [(1, 8), (2, 8), (3, 8), (4, 8), (1, 16), (3, 16), (4, 16)] {
+        let mut r = pattern(24, 18, ch, depth);
+        if let Samples::U16(v) = &mut r.samples {
+            for (i, x) in v.iter_mut().enumerate() {
+                *x = x.wrapping_add((i % 13) as u16 + 1);
+            }
+        }
+        let meta_for = if ch >= 3 { &m } else { &Default::default() };
+        let enc = png::encode(&c, &r, meta_for).unwrap();
+        assert_eq!(png::verify_raster(&c, &r, &enc.bytes).unwrap(), Verification::PixelIdentical, "ch={ch} depth={depth}");
+        let d = decode(&enc.bytes, Format::Png, &lim()).unwrap();
+        assert_eq!(d.raster.depth(), depth, "bit depth must not be reduced");
+        if ch >= 3 {
+            assert!(d.metadata.icc.is_some(), "ICC preserved");
+            assert!(d.metadata.exif.is_some(), "EXIF preserved");
+            assert!(d.metadata.xmp.is_some(), "XMP preserved");
+        }
+    }
+}
+
+#[test]
 fn engine_version_is_reported() {
     assert!(!oxipng::version().is_empty());
 }

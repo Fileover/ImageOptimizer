@@ -30,6 +30,9 @@ pwsh scripts/verify-build.ps1              # PE x64, dumpbin /dependents, smoke 
 * The build is offline and reproducible: `rust-toolchain.toml` pins Rust 1.97.0, `Cargo.lock` pins crates (`--locked`).
 * Static CRT: libraries use `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` (`/MT`), MozJPEG uses `WITH_CRT_DLL=OFF`, and
   Rust uses `-C target-feature=+crt-static` (`.cargo/config.toml`).
+* Host CPU tuning (optional, personal builds only): pass `pwsh scripts/build.ps1 -NativeCpu` (or set
+  `IMAGEOPTIMIZER_CPU=native` and `-C target-cpu=native`) to compile Rust and native C/C++ codecs with AVX2/host ISA
+  optimizations. Default builds stay portable across baseline x86-64 CPUs.
 * `update-dependencies.ps1` reports newer upstream tags (`-Apply` edits `dependencies.json`; then re-run bootstrap and
   all tests).
 

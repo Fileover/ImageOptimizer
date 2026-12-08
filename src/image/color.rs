@@ -84,30 +84,101 @@ impl Raster {
         Ok(Self { width, height, channels, samples, is_cmyk: false })
     }
 
-    /// Canonical RGBA16 representation used to compare rasters of different layouts.
-    pub fn to_rgba16(&self) -> Result<Vec<u16>> {
-        let px = self.pixel_count() as usize;
-        let mut out: Vec<u16> = try_zeroed(
-            px.checked_mul(4).ok_or_else(|| Error::Limit("image dimensions overflow".into()))?,
-        )?;
+    #[inline]
+    fn pixel_rgba16(&self, p: usize) -> [u16; 4] {
         let ch = self.channels as usize;
+        let b = p * ch;
         let get = |i: usize| -> u16 {
             match &self.samples {
                 Samples::U8(v) => v[i] as u16 * 257,
                 Samples::U16(v) => v[i],
             }
         };
+        match ch {
+            1 => {
+                let g = get(b);
+                [g, g, g, 65535]
+            }
+            2 => {
+                let g = get(b);
+                [g, g, g, get(b + 1)]
+            }
+            3 => [get(b), get(b + 1), get(b + 2), 65535],
+            _ => [get(b), get(b + 1), get(b + 2), get(b + 3)],
+        }
+    }
+
+    /// Canonical RGBA16 representation used to compare rasters of different layouts.
+    pub fn to_rgba16(&self) -> Result<Vec<u16>> {
+        let px = self.pixel_count() as usize;
+        let mut out: Vec<u16> = try_zeroed(
+            px.checked_mul(4).ok_or_else(|| Error::Limit("image dimensions overflow".into()))?,
+        )?;
         for p in 0..px {
-            let b = p * ch;
-            let (r, g, bl, a) = match ch {
-                1 => (get(b), get(b), get(b), 65535),
-                2 => (get(b), get(b), get(b), get(b + 1)),
-                3 => (get(b), get(b + 1), get(b + 2), 65535),
-                _ => (get(b), get(b + 1), get(b + 2), get(b + 3)),
-            };
-            out[p * 4..p * 4 + 4].copy_from_slice(&[r, g, bl, a]);
+            out[p * 4..p * 4 + 4].copy_from_slice(&self.pixel_rgba16(p));
         }
         Ok(out)
+    }
+
+    /// Exact pixel equality without allocating intermediate RGBA16 buffers.
+    pub fn pixels_equal(&self, other: &Raster) -> bool {
+        if self.width != other.width || self.height != other.height {
+            return false;
+        }
+        if self.channels == other.channels && self.is_cmyk == other.is_cmyk {
+            match (&self.samples, &other.samples) {
+                (Samples::U8(a), Samples::U8(b)) => return a == b,
+                (Samples::U16(a), Samples::U16(b)) => return a == b,
+                _ => {}
+            }
+        }
+        let px = self.pixel_count() as usize;
+        (0..px).all(|p| self.pixel_rgba16(p) == other.pixel_rgba16(p))
+    }
+
+    /// Alpha equality and visible RGB equality (ignoring RGB where alpha == 0) without allocating.
+    pub fn visible_pixels_equal(&self, other: &Raster) -> bool {
+        if self.width != other.width || self.height != other.height {
+            return false;
+        }
+        if !self.has_alpha() && !other.has_alpha() {
+            return self.pixels_equal(other);
+        }
+        if self.channels == other.channels && self.is_cmyk == other.is_cmyk {
+            match (&self.samples, &other.samples) {
+                (Samples::U8(a), Samples::U8(b)) if self.channels == 4 => {
+                    return a.len() == b.len()
+                        && a.chunks_exact(4)
+                            .zip(b.chunks_exact(4))
+                            .all(|(pa, pb)| pa[3] == pb[3] && (pa[3] == 0 || pa[..3] == pb[..3]));
+                }
+                (Samples::U8(a), Samples::U8(b)) if self.channels == 2 => {
+                    return a.len() == b.len()
+                        && a.chunks_exact(2)
+                            .zip(b.chunks_exact(2))
+                            .all(|(pa, pb)| pa[1] == pb[1] && (pa[1] == 0 || pa[0] == pb[0]));
+                }
+                (Samples::U16(a), Samples::U16(b)) if self.channels == 4 => {
+                    return a.len() == b.len()
+                        && a.chunks_exact(4)
+                            .zip(b.chunks_exact(4))
+                            .all(|(pa, pb)| pa[3] == pb[3] && (pa[3] == 0 || pa[..3] == pb[..3]));
+                }
+                (Samples::U16(a), Samples::U16(b)) if self.channels == 2 => {
+                    return a.len() == b.len()
+                        && a.chunks_exact(2)
+                            .zip(b.chunks_exact(2))
+                            .all(|(pa, pb)| pa[1] == pb[1] && (pa[1] == 0 || pa[0] == pb[0]));
+                }
+                _ => {}
+            }
+        }
+        let px = self.pixel_count() as usize;
+        (0..px).all(|p| {
+            let pa = self.pixel_rgba16(p);
+            let pb = other.pixel_rgba16(p);
+            pa[3] == pb[3] && (pa[3] == 0 || pa[..3] == pb[..3])
+        })
     }
 
     /// Gray -> RGB, gray+alpha -> RGBA (exact).
@@ -204,4 +275,64 @@ pub fn visible_pixels_equal(a: &[u16], b: &[u16]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_equal_handles_same_and_cross_layouts() {
+        let gray8 = Raster { width: 2, height: 1, channels: 1, samples: Samples::U8(vec![10, 200]), is_cmyk: false };
+        let rgb8 = Raster {
+            width: 2,
+            height: 1,
+            channels: 3,
+            samples: Samples::U8(vec![10, 10, 10, 200, 200, 200]),
+            is_cmyk: false,
+        };
+        let rgba16 = Raster {
+            width: 2,
+            height: 1,
+            channels: 4,
+            samples: Samples::U16(vec![10 * 257, 10 * 257, 10 * 257, 65535, 200 * 257, 200 * 257, 200 * 257, 65535]),
+            is_cmyk: false,
+        };
+        assert!(gray8.pixels_equal(&gray8));
+        assert!(gray8.pixels_equal(&rgb8));
+        assert!(rgb8.pixels_equal(&rgba16));
+
+        let mut diff = rgb8.clone();
+        if let Samples::U8(v) = &mut diff.samples {
+            v[4] = 201;
+        }
+        assert!(!rgb8.pixels_equal(&diff));
+        assert!(!gray8.pixels_equal(&diff));
+    }
+
+    #[test]
+    fn visible_pixels_equal_ignores_rgb_when_alpha_is_zero() {
+        let a = Raster {
+            width: 2,
+            height: 1,
+            channels: 4,
+            samples: Samples::U8(vec![10, 20, 30, 0, 40, 50, 60, 128]),
+            is_cmyk: false,
+        };
+        let b = Raster {
+            width: 2,
+            height: 1,
+            channels: 4,
+            samples: Samples::U8(vec![255, 0, 99, 0, 40, 50, 60, 128]),
+            is_cmyk: false,
+        };
+        assert!(!a.pixels_equal(&b));
+        assert!(a.visible_pixels_equal(&b));
+
+        let mut bad = b.clone();
+        if let Samples::U8(v) = &mut bad.samples {
+            v[4] = 41;
+        }
+        assert!(!a.visible_pixels_equal(&bad));
+    }
 }

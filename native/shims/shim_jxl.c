@@ -111,11 +111,14 @@ int shim_jxl_encode(const io_image *in, const jxl_params *p, io_buffer *out, cha
         io_set_err(err, "JxlEncoderCreate failed");
         return IO_ERR_OOM;
     }
-    runner = JxlThreadParallelRunnerCreate(NULL, worker_threads(p->threads));
-    if (!runner || JxlEncoderSetParallelRunner(enc, JxlThreadParallelRunner, runner) !=
-                       JXL_ENC_SUCCESS) {
-        rc = enc_fail(enc, "JxlEncoderSetParallelRunner", err);
-        goto done;
+    size_t nthreads = worker_threads(p->threads);
+    if (nthreads > 1) {
+        runner = JxlThreadParallelRunnerCreate(NULL, nthreads);
+        if (!runner || JxlEncoderSetParallelRunner(enc, JxlThreadParallelRunner, runner) !=
+                           JXL_ENC_SUCCESS) {
+            rc = enc_fail(enc, "JxlEncoderSetParallelRunner", err);
+            goto done;
+        }
     }
 
     int has_alpha = (in->channels == 2 || in->channels == 4);
@@ -226,11 +229,14 @@ int shim_jxl_encode_jpeg(const uint8_t *jpeg, size_t len, const jxl_params *p, i
         io_set_err(err, "JxlEncoderCreate failed");
         return IO_ERR_OOM;
     }
-    runner = JxlThreadParallelRunnerCreate(NULL, worker_threads(p->threads));
-    if (!runner || JxlEncoderSetParallelRunner(enc, JxlThreadParallelRunner, runner) !=
-                       JXL_ENC_SUCCESS) {
-        rc = enc_fail(enc, "JxlEncoderSetParallelRunner", err);
-        goto done;
+    size_t nthreads = worker_threads(p->threads);
+    if (nthreads > 1) {
+        runner = JxlThreadParallelRunnerCreate(NULL, nthreads);
+        if (!runner || JxlEncoderSetParallelRunner(enc, JxlThreadParallelRunner, runner) !=
+                           JXL_ENC_SUCCESS) {
+            rc = enc_fail(enc, "JxlEncoderSetParallelRunner", err);
+            goto done;
+        }
     }
     /* Keep everything needed to rebuild the original JPEG byte-for-byte. */
     if (JxlEncoderStoreJPEGMetadata(enc, JXL_TRUE) != JXL_ENC_SUCCESS) {
@@ -320,11 +326,14 @@ int shim_jxl_decode(const uint8_t *data, size_t len, uint64_t max_pixels, int th
         io_set_err(err, "JxlDecoderCreate failed");
         return IO_ERR_OOM;
     }
-    runner = JxlThreadParallelRunnerCreate(NULL, worker_threads(threads));
-    if (!runner || JxlDecoderSetParallelRunner(dec, JxlThreadParallelRunner, runner) !=
-                       JXL_DEC_SUCCESS) {
-        io_set_err(err, "JxlDecoderSetParallelRunner failed");
-        goto done;
+    size_t nthreads = worker_threads(threads);
+    if (nthreads > 1) {
+        runner = JxlThreadParallelRunnerCreate(NULL, nthreads);
+        if (!runner || JxlDecoderSetParallelRunner(dec, JxlThreadParallelRunner, runner) !=
+                           JXL_DEC_SUCCESS) {
+            io_set_err(err, "JxlDecoderSetParallelRunner failed");
+            goto done;
+        }
     }
     if (JxlDecoderSubscribeEvents(dec, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING |
                                            JXL_DEC_FULL_IMAGE | JXL_DEC_BOX) != JXL_DEC_SUCCESS) {
@@ -507,11 +516,14 @@ int shim_jxl_decode_jpeg(const uint8_t *data, size_t len, int threads, io_buffer
         io_set_err(err, "JxlDecoderCreate failed");
         return IO_ERR_OOM;
     }
-    runner = JxlThreadParallelRunnerCreate(NULL, worker_threads(threads));
-    if (!runner || JxlDecoderSetParallelRunner(dec, JxlThreadParallelRunner, runner) !=
-                       JXL_DEC_SUCCESS) {
-        io_set_err(err, "JxlDecoderSetParallelRunner failed");
-        goto done;
+    size_t nthreads = worker_threads(threads);
+    if (nthreads > 1) {
+        runner = JxlThreadParallelRunnerCreate(NULL, nthreads);
+        if (!runner || JxlDecoderSetParallelRunner(dec, JxlThreadParallelRunner, runner) !=
+                           JXL_DEC_SUCCESS) {
+            io_set_err(err, "JxlDecoderSetParallelRunner failed");
+            goto done;
+        }
     }
     if (JxlDecoderSubscribeEvents(dec, JXL_DEC_JPEG_RECONSTRUCTION | JXL_DEC_FULL_IMAGE) !=
         JXL_DEC_SUCCESS) {

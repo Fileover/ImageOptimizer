@@ -4,9 +4,11 @@
   Builds ImageOptimizer.exe (x86_64-pc-windows-msvc, release, static CRT) and stages it in dist/.
 .PARAMETER SkipTests
   Do not run the automated tests before building.
+.PARAMETER NativeCpu
+  Optimize Rust and C/C++ codecs for the host CPU (AVX2 / target-cpu=native). Not portable to older CPUs.
 #>
 [CmdletBinding()]
-param([switch]$SkipTests)
+param([switch]$SkipTests, [switch]$NativeCpu)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
@@ -16,6 +18,12 @@ Enter-MsvcEnvironment
 
 if (Get-Command ninja -ErrorAction SilentlyContinue) {
     $env:CMAKE_GENERATOR = 'Ninja'
+}
+
+if ($NativeCpu) {
+    Write-Step 'Enabling host CPU tuning (target-cpu=native + /arch:AVX2)'
+    $env:IMAGEOPTIMIZER_CPU = 'native'
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static -C target-cpu=native'
 }
 
 if (-not $SkipTests) {

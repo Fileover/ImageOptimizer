@@ -34,6 +34,9 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=native/shims");
     println!("cargo:rerun-if-changed=native/dependencies.json");
+    println!("cargo:rerun-if-env-changed=IMAGEOPTIMIZER_CPU");
+
+    let cpu_flag = native_cpu_flag(is_msvc);
 
     // ---------------------------------------------------------------- MozJPEG
     let moz = cmake_static("mozjpeg", &native.join("libjpeg"), is_msvc, |c| {
@@ -115,6 +118,11 @@ fn main() {
     if is_msvc {
         cc.static_crt(true);
         cc.define("_CRT_SECURE_NO_WARNINGS", None);
+    } else if target_os == "windows" {
+        cc.flag("-Wa,-muse-unaligned-vector-move");
+    }
+    if let Some(flag) = cpu_flag {
+        cc.flag(flag);
     }
     cc.compile("io_shims");
 
@@ -126,8 +134,20 @@ fn main() {
 
     match target_os.as_str() {
         "linux" | "android" => println!("cargo:rustc-link-lib=stdc++"),
+        "windows" if !is_msvc => println!("cargo:rustc-link-lib=stdc++"),
         "macos" | "ios" => println!("cargo:rustc-link-lib=c++"),
         _ => {} // MSVC: the C++ runtime is linked statically through /MT
+    }
+}
+
+/// Optional CPU tuning for native C/C++ dependencies via IMAGEOPTIMIZER_CPU=native|avx2.
+fn native_cpu_flag(is_msvc: bool) -> Option<&'static str> {
+    let v = env::var("IMAGEOPTIMIZER_CPU").ok()?;
+    match (v.trim().to_ascii_lowercase().as_str(), is_msvc) {
+        ("native" | "avx2", true) => Some("/arch:AVX2"),
+        ("native", false) => Some("-march=native"),
+        ("avx2", false) => Some("-march=x86-64-v3"),
+        _ => None,
     }
 }
 
@@ -158,6 +178,13 @@ fn cmake_static(
     if is_msvc {
         cfg.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreaded");
         cfg.static_crt(true);
+    } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // MinGW GCC on Win64 has 16-byte stack alignment; avoid 32-byte aligned AVX2 spills (GCC PR54412).
+        cfg.cflag("-Wa,-muse-unaligned-vector-move")
+            .cxxflag("-Wa,-muse-unaligned-vector-move");
+    }
+    if let Some(flag) = native_cpu_flag(is_msvc) {
+        cfg.cflag(flag).cxxflag(flag);
     }
     configure(&mut cfg);
     let out_dir = cfg.build();

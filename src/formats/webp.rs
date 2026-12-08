@@ -11,7 +11,7 @@ use super::{Ctx, Encoded, Verification};
 use crate::config::{DEFAULT_WEBP_METHOD, DEFAULT_WEBP_QUALITY, MAX_WEBP_METHOD};
 use crate::engines::libwebp::{self, WebpOptions};
 use crate::errors::{Error, Result};
-use crate::image::color::{visible_pixels_equal, Raster};
+use crate::image::color::Raster;
 use crate::image::metadata::Metadata;
 
 pub fn options_for(ctx: &Ctx, lossless: bool) -> WebpOptions {
@@ -120,16 +120,14 @@ pub fn verify(ctx: &Ctx, expected: &Raster, out: &[u8], was_lossless: bool) -> R
     if !was_lossless {
         return Ok(Verification::DecodableOnly);
     }
-    let a = dec.raster.to_rgba16()?;
-    let b = expected.to_rgba16()?;
     if ctx.settings.exact {
-        if a != b {
+        if !dec.raster.pixels_equal(expected) {
             return Err(Error::Verification("decoded WebP pixels differ from the source pixels".into()));
         }
         Ok(Verification::PixelIdentical)
-    } else if a == b {
+    } else if dec.raster.pixels_equal(expected) {
         Ok(Verification::PixelIdentical)
-    } else if visible_pixels_equal(&a, &b) {
+    } else if dec.raster.visible_pixels_equal(expected) {
         Ok(Verification::VisiblePixelsIdentical)
     } else {
         Err(Error::Verification("decoded WebP visible pixels or alpha channel differ from the source".into()))

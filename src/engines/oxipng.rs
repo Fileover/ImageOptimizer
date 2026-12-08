@@ -1,8 +1,10 @@
 //! OxiPNG engine (library API) with Zopfli deflate.
 
 use crate::errors::{Error, Result};
+use crate::image::color::{Raster, Samples};
 use crate::image::identification::apng_info;
-use oxipng::{indexset, Deflater, Options, StripChunks, ZopfliOptions};
+use crate::image::metadata::Metadata;
+use oxipng::{indexset, BitDepth, ColorType, Deflater, Options, RawImage, StripChunks, ZopfliOptions};
 use std::num::NonZeroU64;
 
 #[derive(Clone, Debug)]
@@ -70,4 +72,49 @@ pub fn optimize(data: &[u8], o: &PngOptions) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+/// Encodes and optimizes raw pixels directly with OxiPNG, skipping an intermediate PNG pass.
+pub fn encode_raw(raster: &Raster, meta: &Metadata, o: &PngOptions) -> Result<Vec<u8>> {
+    if raster.is_cmyk {
+        return Err(Error::Unsupported("CMYK images cannot be written as PNG".into()));
+    }
+    let color = match raster.channels {
+        1 => ColorType::Grayscale { transparent_shade: None },
+        2 => ColorType::GrayscaleAlpha,
+        3 => ColorType::RGB { transparent_color: None },
+        4 => ColorType::RGBA,
+        c => return Err(Error::Invalid(format!("unsupported PNG channel count {c}"))),
+    };
+    let (depth, data) = match &raster.samples {
+        Samples::U8(v) => (BitDepth::Eight, v.clone()),
+        Samples::U16(v) => {
+            let mut be = Vec::new();
+            be.try_reserve_exact(v.len() * 2)
+                .map_err(|_| Error::Limit("out of memory while building PNG data".into()))?;
+            for &s in v {
+                be.extend_from_slice(&s.to_be_bytes());
+            }
+            (BitDepth::Sixteen, be)
+        }
+    };
+    let mut raw = RawImage::new(raster.width, raster.height, color, depth, data)
+        .map_err(|e| Error::codec("oxipng", e.to_string()))?;
+    if let Some(icc) = &meta.icc {
+        raw.add_icc_profile(icc);
+    }
+    if let Some(exif) = &meta.exif {
+        raw.add_png_chunk(*b"eXIf", exif.clone());
+    }
+    if let Some(xmp) = &meta.xmp {
+        if std::str::from_utf8(xmp).is_ok() {
+            // Uncompressed PNG iTXt: keyword\0 + comp_flag(0) + comp_method(0) + lang\0 + translated\0 + UTF-8 text.
+            let mut itxt = Vec::with_capacity(b"XML:com.adobe.xmp".len() + 5 + xmp.len());
+            itxt.extend_from_slice(b"XML:com.adobe.xmp\0\0\0\0\0");
+            itxt.extend_from_slice(xmp);
+            raw.add_png_chunk(*b"iTXt", itxt);
+        }
+    }
+    let opts = to_oxipng_options(o);
+    raw.create_optimized_png(&opts).map_err(|e| Error::codec("oxipng", e.to_string()))
 }
