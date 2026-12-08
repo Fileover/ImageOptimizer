@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1 — 2026-12-08
+* Fixed OxiPNG thread pool starvation in single-file and low-`--jobs` runs: the Rayon pool is now sized to
+  `active_jobs × threads` while keeping at most `active_jobs` files in flight, dramatically speeding up PNG
+  `--max-compression` (`--opt 6` + Zopfli) with byte-identical output.
+* Added LPT (largest-first) dynamic work scheduling for multi-file batches while preserving deterministic discovery
+  order in reports, and skipped OS memory polling when job count is 1 or explicitly fixed.
+* Eliminated intermediate RGBA16 buffer allocations during lossless pixel verification across PNG, JPEG XL, and WebP,
+  and skipped verifying discarded outputs when `KeptOriginal` applies.
+* Encoded non-PNG → PNG conversions directly via `oxipng::RawImage` instead of writing and re-decoding an
+  intermediate PNG.
+* Skipped creating a `JxlThreadParallelRunner` in `shim_jxl.c` when `threads == 1`.
+* Enabled fat LTO for release builds, added opt-in host CPU tuning (`scripts/build.ps1 -NativeCpu` /
+  `IMAGEOPTIMIZER_CPU=native|avx2`; default builds remain portable), and fixed Windows MinGW-w64 builds.
+
 ## 0.1.0 — 2026-11-23
 * First release: JPEG XL, WebP, JPEG and PNG engines linked statically (libjxl 0.13.0, libwebp 1.6.0,
   MozJPEG 4.1.5 + jpegoptim 1.5.6 core, OxiPNG 10.2.1/Zopfli).
