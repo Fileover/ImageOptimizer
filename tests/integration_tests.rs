@@ -474,10 +474,53 @@ fn json_config_is_merged_and_cli_wins() {
 #[test]
 fn version_and_format_listing() {
     let v = stdout(&run(&["--version"]));
-    for s in ["libjxl", "libwebp", "mozjpeg", "jpegoptim", "oxipng", "GPL-3.0"] {
+    for s in ["libjxl", "libavif", "libwebp", "mozjpeg", "jpegoptim", "oxipng", "GPL-3.0"] {
         assert!(v.contains(s), "--version should mention {s}");
     }
-    assert!(stdout(&run(&["--list-formats"])).contains("JPEG XL"));
+    let lf = stdout(&run(&["--list-formats"]));
+    assert!(lf.contains("JPEG XL") && lf.contains("AVIF"));
+}
+
+#[test]
+fn avif_roundtrip_and_lossless_conversions_work_end_to_end() {
+    let f = fixture_dir();
+    let src_png = f.input.join("a.png");
+    let work = f.output.clone();
+    std::fs::create_dir_all(&work).unwrap();
+
+    // PNG -> AVIF lossless
+    let out_avif = work.join("photo.avif");
+    let o = run(&["--lossless", "--speed", "10", src_png.to_str().unwrap(), out_avif.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(identify(&std::fs::read(&out_avif).unwrap()), Some(Format::Avif));
+
+    // AVIF -> PNG lossless (matches AHK PNG workflow)
+    let from_avif_png = work.join("from_avif.png");
+    let o = run(&["--lossless", "--no-zopfli", "--opt", "1", out_avif.to_str().unwrap(), from_avif_png.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(identify(&std::fs::read(&from_avif_png).unwrap()), Some(Format::Png));
+
+    // AVIF -> JXL lossless (matches AHK JXL workflow)
+    let from_avif_jxl = work.join("from_avif.jxl");
+    let o = run(&["--lossless", "--effort", "3", out_avif.to_str().unwrap(), from_avif_jxl.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(identify(&std::fs::read(&from_avif_jxl).unwrap()), Some(Format::JpegXl));
+
+    // Batch --format avif directory mode
+    let batch_out = work.join("batch");
+    let o = run(&[
+        "--input",
+        f.input.to_str().unwrap(),
+        "--output",
+        batch_out.to_str().unwrap(),
+        "--format",
+        "avif",
+        "--speed",
+        "10",
+        "--quiet",
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(batch_out.join("AVIF/a.avif").exists());
 }
 
 #[test]

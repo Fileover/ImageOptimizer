@@ -74,6 +74,44 @@
       "buildSystem": "cc (selected files only)",
       "buildOptions": [],
       "patches": [ "native/PATCHES.md#jpegoptim-adaptation-l-1-l-6" ]
+    },
+    {
+      "name": "aom",
+      "role": "AV1 encoder/decoder library used statically by libavif",
+      "repository": "https://aomedia.googlesource.com/aom.git",
+      "tag": "v3.14.1",
+      "commit": "03087864cf4bea6abb0d28f95cf7843511413d8f",
+      "path": "native/aom",
+      "license": "BSD-2-Clause",
+      "licenseFile": "native/aom/LICENSE",
+      "buildSystem": "cmake",
+      "buildOptions": [
+        "BUILD_SHARED_LIBS=OFF", "ENABLE_DOCS=0", "ENABLE_EXAMPLES=0", "ENABLE_TESTDATA=0",
+        "ENABLE_TESTS=0", "ENABLE_TOOLS=0", "CONFIG_LIBYUV=0", "CONFIG_WEBM_IO=0",
+        "CONFIG_AV1_DECODER=1", "CONFIG_AV1_ENCODER=1", "CONFIG_AV1_HIGHBITDEPTH=1",
+        "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+      ],
+      "notes": "Requires Perl (bundled with Git for Windows) for RTCD generation; uses NASM for x86_64 SIMD when available.",
+      "patches": []
+    },
+    {
+      "name": "libavif",
+      "role": "AVIF encoder/decoder container library (replaces avifenc/avifdec)",
+      "repository": "https://github.com/AOMediaCodec/libavif.git",
+      "tag": "v1.4.2",
+      "commit": "c5240fc79fe5c2407e10afd35f5505ef6333ea49",
+      "path": "native/libavif",
+      "license": "BSD-2-Clause",
+      "licenseFile": "native/libavif/LICENSE",
+      "buildSystem": "cmake",
+      "buildOptions": [
+        "BUILD_SHARED_LIBS=OFF", "AVIF_CODEC_AOM=SYSTEM", "AVIF_CODEC_AOM_DECODE=ON",
+        "AVIF_CODEC_AOM_ENCODE=ON", "AVIF_LIBYUV=OFF", "AVIF_LIBSHARPYUV=OFF",
+        "AVIF_ZLIBPNG=OFF", "AVIF_JPEG=OFF", "AVIF_LIBXML2=OFF",
+        "AVIF_BUILD_APPS=OFF", "AVIF_BUILD_TESTS=OFF", "AVIF_ENABLE_WERROR=OFF",
+        "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+      ],
+      "patches": []
     }
   ],
   "rustCrates": [

@@ -3,6 +3,7 @@
 | Upstream tool | Library in this exe | Default settings (matching upstream) | `--max-compression` settings |
 |---|---|---|---|
 | cjxl | libjxl 0.13.0 (+ brotli, highway, skcms) | JPEG: lossless transcode (`--lossless_jpeg=1`) · other: `d=1.0`, `e=7`, `brotli_effort=9` | Lossless: `e=11` (expert) + `brotli=11` · Lossy: `e=10` + `brotli=11` |
+| avifenc | libavif 1.4.2 + libaom 3.14.1 | Lossy `q=60`, `alpha_q=100`, `speed=6`, YUV 4:2:0 | `speed=0` (and `q=100`, IDENTITY/YUV444 in lossless) |
 | cwebp | libwebp 1.6.0 (+ mux/demux/sharpyuv) | Lossy `q=75`, `m=4`, `alpha_q=100`, `exact=false`, `sharp_yuv=false` | `m=6` (and `q=100` in lossless, equiv. `cwebp -z 9`) |
 | jpegoptim | jpegoptim 1.5.6 core, on MozJPEG 4.1.5 | Lossless Huffman, `keep` progressive/baseline (`--max=N` for lossy ceiling) | `--jpeg-mode auto` (tries baseline & progressive, keeps smaller) |
 | cjpeg (MozJPEG) | MozJPEG 4.1.5 | Lossy `q=75`, progressive, trellis, optimized scans (`JCP_MAX_COMPRESSION`) | Already uses `JCP_MAX_COMPRESSION` |
@@ -30,6 +31,16 @@
   not rotated. Decoding for display applies orientation; decoding for verification does not.
 * Animated JXL is refused. 16-bit and alpha are kept (one straight-alpha extra channel; premultiplied alpha is
   un-premultiplied on decode; other extra channels are refused).
+
+## AVIF (libavif + libaom / avifenc)
+* **Default mode (matches `avifenc`):** lossy, `quality = 60` (`-q`), `alpha_q = 100` (`--alpha_q` / `--qalpha`),
+  `speed = 6` (`-s`, `0` under `--max-compression`), full-range YUV 4:2:0 (4:0:0 for grayscale). 16-bit sources are
+  encoded at 10-bit with a note; 10/12-bit AVIF inputs decode to 16-bit rasters to avoid precision loss on conversion.
+* **Lossless mode (`--lossless` or `-q 100` without `--lossy`):** `quality = 100`, `alpha_q = 100`,
+  `AVIF_MATRIX_COEFFICIENTS_IDENTITY`, YUV 4:4:4 (4:0:0 for grayscale). 16-bit sources are refused in lossless mode.
+* ICC, EXIF (with `irot`/`imir` orientation synchronization), and XMP metadata are preserved by default. Animated AVIF
+  is refused. Decoding relaxes strictness (`AVIF_STRICT_DISABLED`) so real-world web AVIFs missing optional `pixi`/alpha
+  `ispe` boxes still decode cleanly.
 
 ## WebP (libwebp / cwebp)
 * **Default mode (matches `cwebp`):** lossy, `quality = 75` (`-q`), `method = 4` (`-m`), `alpha_q = 100` (`--alpha_q`),
@@ -78,7 +89,7 @@ extension (`.png`, `.jpg`, `.webp`, `.jxl`) or `--format png|webp|jpeg|jxl`.
 
 | Route | Check |
 |---|---|
-| PNG (default), JXL lossless, WebP lossless (`--exact`) | RGBA16 equality (`pixel-identical`) + metadata equality for PNG→PNG |
+| PNG (default), JXL lossless, AVIF lossless, WebP lossless (`--exact`) | RGBA16 equality (`pixel-identical`) + metadata equality for PNG→PNG |
 | PNG (`--alpha`), WebP lossless (without `--exact`) | Alpha channel exact + RGB exact wherever alpha > 0 (`visible-pixels-identical`) |
 | JPEG→JPEG lossless (incl. `jpegoptim -m` lossless fallback) | All DCT coefficients, tables, dimensions, saved markers (`dct-coefficients-identical`) |
 | JPEG→JXL lossless transcode | Reconstruct JPEG from JXL, byte-equal (`jpeg-bitstream-identical`) |

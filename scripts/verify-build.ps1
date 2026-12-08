@@ -46,7 +46,7 @@ $allowed = @(
     'iphlpapi.dll','netapi32.dll','psapi.dll','powrprof.dll','pdh.dll','wbemuuid.dll',
     'ntmarta.dll','propsys.dll','gdi32.dll','cfgmgr32.dll','setupapi.dll','version.dll','winmm.dll'
 )
-$forbidden = '^(vcruntime|msvcp|vcomp|concrt|msvcr|ucrtbase|api-ms-win-crt|libjxl|libwebp|libjpeg|jpeg|webp|jxl|libsharpyuv|brotli|hwy|libgcc|libstdc|libwinpthread)'
+$forbidden = '^(vcruntime|msvcp|vcomp|concrt|msvcr|ucrtbase|api-ms-win-crt|libjxl|libwebp|libjpeg|jpeg|webp|jxl|libsharpyuv|brotli|hwy|libavif|avif|libaom|aom|libgcc|libstdc|libwinpthread)'
 try {
     Enter-MsvcEnvironment
     $out = & dumpbin.exe /nologo /dependents $ExePath
@@ -68,7 +68,7 @@ if ($hits) { $hits | ForEach-Object { Fail "process spawning in $($_.Path):$($_.
 # 4. --version and --list-formats
 $v = & $ExePath --version
 if ($LASTEXITCODE -ne 0) { Fail '--version failed' }
-foreach ($needle in 'libjxl', 'libwebp', 'mozjpeg', 'jpegoptim', 'oxipng') { if (($v -join "`n") -notmatch $needle) { Fail "--version does not list $needle" } }
+foreach ($needle in 'libjxl', 'libavif', 'libwebp', 'mozjpeg', 'jpegoptim', 'oxipng') { if (($v -join "`n") -notmatch $needle) { Fail "--version does not list $needle" } }
 Write-Host ($v | ForEach-Object { "    $_" } | Out-String).TrimEnd()
 
 $lf = & $ExePath --list-formats
@@ -131,20 +131,22 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $single 'out.webp'))) { Fail 'single-file PNG -> WebP failed' }
     & $ExePath --quiet --distance=0 --effort=3 $aPng (Join-Path $single 'out.jxl')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $single 'out.jxl'))) { Fail 'single-file PNG -> JXL lossless failed' }
+    & $ExePath --quiet --lossless --speed 10 $aPng (Join-Path $single 'out.avif')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $single 'out.avif'))) { Fail 'single-file PNG -> AVIF lossless failed' }
     if ((Test-Path (Join-Path $in 'Reports')) -or (Test-Path (Join-Path $single 'Reports'))) { Fail 'single-file mode unexpectedly created Reports/' }
     else { Write-Ok 'single-file input -> output ok (no Reports/ created)' }
 
     # Directory mode (default: no Reports/; --report: writes report.json)
-    foreach ($fmt in 'jxl', 'webp', 'jpeg', 'png', 'original') {
+    foreach ($fmt in 'jxl', 'avif', 'webp', 'jpeg', 'png', 'original') {
         $o = Join-Path $outRoot "default-$fmt"
-        & $ExePath --input $in --output $o --format $fmt --quiet --no-zopfli --png-preset 1 --effort 3
+        & $ExePath --input $in --output $o --format $fmt --quiet --no-zopfli --png-preset 1 --effort 3 --speed 10
         if ($LASTEXITCODE -ne 0) { Fail "default '$fmt' returned exit code $LASTEXITCODE"; continue }
         if (Test-Path (Join-Path $o 'Reports')) { Fail "default '$fmt' unexpectedly created Reports/ without --report" }
         else { Write-Ok "default '$fmt': ok (no Reports/)" }
     }
-    foreach ($fmt in 'jxl', 'webp', 'png', 'original') {
+    foreach ($fmt in 'jxl', 'avif', 'webp', 'png', 'original') {
         $o = Join-Path $outRoot "lossless-$fmt"
-        & $ExePath --input $in --output $o --format $fmt --lossless --quiet --no-zopfli --png-preset 1 --effort 3 --report
+        & $ExePath --input $in --output $o --format $fmt --lossless --quiet --no-zopfli --png-preset 1 --effort 3 --speed 10 --report
         if ($LASTEXITCODE -ne 0) { Fail "lossless '$fmt' returned exit code $LASTEXITCODE"; continue }
         $rep = Get-Content -Raw (Join-Path $o 'Reports/report.json') | ConvertFrom-Json
         if ($rep.summary.failed -ne 0) { Fail "lossless '$fmt': $($rep.summary.failed) file(s) failed" }

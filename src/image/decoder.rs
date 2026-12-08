@@ -6,7 +6,7 @@
 use super::color::{checked_len, try_zeroed, Raster, Samples};
 use super::identification::Format;
 use super::metadata::{normalize_exif, Metadata};
-use crate::engines::{libjxl, libwebp, mozjpeg};
+use crate::engines::{libavif, libjxl, libwebp, mozjpeg};
 use crate::errors::{Error, Result};
 use std::io::Cursor;
 
@@ -26,6 +26,7 @@ pub fn decode(data: &[u8], format: Format, lim: &DecodeLimits) -> Result<Decoded
         Format::Jpeg => mozjpeg::decode(data, lim.max_pixels),
         Format::WebP => libwebp::decode(data, lim.max_pixels),
         Format::JpegXl => libjxl::decode(data, lim.max_pixels, lim.threads, false),
+        Format::Avif => libavif::decode(data, lim.max_pixels, lim.threads, false),
         Format::Bmp | Format::Tiff | Format::Gif => decode_with_image_crate(data, format, lim),
     }
 }

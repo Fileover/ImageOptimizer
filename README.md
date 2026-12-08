@@ -3,9 +3,9 @@
 [![CI](https://github.com/Fileover/ImageOptimizer/actions/workflows/ci.yml/badge.svg)](https://github.com/Fileover/ImageOptimizer/actions/workflows/ci.yml)
 
 One native Windows x64 executable (`ImageOptimizer.exe`) that integrates the core functionality of **cjxl**
-(libjxl), **cwebp** (libwebp), **jpegoptim** (with MozJPEG) and **oxipng** (with Zopfli) — as statically linked
-libraries, not as helper programs. No external `.exe`/`.dll`, no `Command::new`, no installer, no VC++
-redistributable (static CRT).
+(libjxl), **avifenc** (libavif + libaom), **cwebp** (libwebp), **jpegoptim** (with MozJPEG) and **oxipng** (with Zopfli)
+— as statically linked libraries, not as helper programs. No external `.exe`/`.dll`, no `Command::new`, no installer,
+no VC++ redistributable (static CRT).
 
 ## Design principles
 
@@ -21,8 +21,8 @@ redistributable (static CRT).
   Existing outputs are kept unless `--overwrite`. No `Reports/` folder is created unless `--report` is requested.
 * **Metadata is preserved by default** (EXIF incl. orientation, ICC, XMP). `--strip-metadata` removes EXIF/XMP/IPTC/
   comments (ICC stays); `--strip-icc` also removes ICC; `--strip-all` removes all metadata including ICC.
-* **Detection by file signature**, not extension: PNG (incl. APNG), JPEG, WebP, JPEG XL, BMP, TIFF, GIF.
-  Animated GIF/WebP/JXL are *refused*, never flattened to the first frame without notice.
+* **Detection by file signature**, not extension: PNG (incl. APNG), JPEG, WebP, JPEG XL, AVIF, BMP, TIFF, GIF.
+  Animated GIF/WebP/JXL/AVIF are *refused*, never flattened to the first frame without notice.
 * **Every result is verified** before it is written (disable with `--verify=false`). See [CODECS.md](CODECS.md).
 
 ## Quick start
@@ -35,6 +35,11 @@ ImageOptimizer test.png out.jxl
 ImageOptimizer test.jpg out.jxl
 ImageOptimizer --distance=0 --effort=11 --allow_expert_options --brotli_effort=11 test.png out.jxl
 ImageOptimizer --lossless --max-compression test.png out.jxl
+
+# AVIF (avifenc defaults: lossy q=60, alpha_q=100, speed=6):
+ImageOptimizer test.png out.avif
+ImageOptimizer -q 60 -s 4 test.png out.avif
+ImageOptimizer --lossless test.png out.avif
 
 # WebP (cwebp defaults: lossy q=75, m=4, alpha_q=100):
 ImageOptimizer test.png out.webp
@@ -66,6 +71,7 @@ ImageOptimizer --format original --lossless --max-compression --recursive --inpu
 |---|---|---|---|
 | JPEG → JXL (`cjxl`) | Lossless JPEG transcode (`--lossless_jpeg=1`), `e=7`, `brotli=9` (`jpeg-bitstream-identical`) | Same (`jpeg-bitstream-identical`) | `e=11` (expert) + `brotli=11` |
 | non-JPEG → JXL (`cjxl`) | Visually lossless `d=1.0`, `e=7`, `brotli=9` (`-d 0` / `-q 100` → lossless) | Mathematically lossless `d=0`, `e=7`, `brotli=9` (`pixel-identical`) | Lossy: `e=10` · Lossless: `e=11` (expert) + `brotli=11` |
+| any → AVIF (`avifenc`) | Lossy `q=60`, `alpha_q=100`, `speed=6` (`-q 100` → lossless) | Lossless `q=100`, IDENTITY/YUV444 (`pixel-identical`; 16-bit refused) | `speed=0` |
 | any → WebP (`cwebp`) | Lossy `q=75`, `m=4`, `alpha_q=100` (`--sharp_yuv` optional) | Lossless `q=75`, `m=4` (`--exact` preserves alpha=0 RGB; 16-bit refused) | `m=6` (and `q=100` in lossless, equiv. `cwebp -z 9`) |
 | WebP → WebP (`original`) | Lossless VP8L stays lossless unless `--lossy`/`-q`; lossy VP8 re-encodes at `q=75, m=4` | Lossless VP8L optimized losslessly; lossy VP8 refused | Same + `m=6` / `q=100` |
 | JPEG → JPEG (`jpegoptim`) | Lossless Huffman (`keep` progressive/baseline); `--max=N`/`-q N` uses `jpegoptim -m` smart fallback | Lossless (`dct-coefficients-identical`) | `--jpeg-mode auto` (tries baseline & progressive, keeps smaller) |
@@ -88,6 +94,7 @@ Run `ImageOptimizer --help` for all grouped options (`JPEG XL (cjxl)`, `WebP (cw
 * **JPEG XL (`cjxl`):** `-d`/`--distance <0-25>`, `-q`/`--quality <0-100>`, `-e`/`--effort <1-11>`,
   `--allow_expert_options` (required for `-e 11`, unless `--max-compression`), `--brotli_effort <0-11>`,
   `--lossless_jpeg <0|1>`.
+* **AVIF (`avifenc`):** `-q`/`--quality <0-100>`, `-s`/`--speed <0-10>`, `--alpha_q`/`--qalpha <0-100>`.
 * **WebP (`cwebp`):** `-q`/`--quality <0-100>`, `-m`/`--method <0-6>`, `--lossless-preset <0-9>` (`cwebp -z`),
   `--alpha_q`/`--alpha-quality <0-100>`, `--exact`, `--sharp_yuv`.
 * **JPEG (`jpegoptim` / MozJPEG):** `-q`/`--quality`/`--max <0-100>`, `--jpeg-mode keep|progressive|baseline|auto`,

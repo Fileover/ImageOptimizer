@@ -127,13 +127,14 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
 pub fn resolve_target(settings: &Settings, src: Format) -> std::result::Result<Format, String> {
     match settings.format {
         TargetFormat::Jxl => Ok(Format::JpegXl),
+        TargetFormat::Avif => Ok(Format::Avif),
         TargetFormat::Webp => Ok(Format::WebP),
         TargetFormat::Jpeg => Ok(Format::Jpeg),
         TargetFormat::Png => Ok(Format::Png),
         TargetFormat::Original => match src {
-            Format::Png | Format::Jpeg | Format::WebP | Format::JpegXl => Ok(src),
+            Format::Png | Format::Jpeg | Format::WebP | Format::JpegXl | Format::Avif => Ok(src),
             other => Err(format!(
-                "{} has no native optimizer in this application; choose --format png, webp, jpeg or jxl to convert it",
+                "{} has no native optimizer in this application; choose --format png, webp, jpeg, jxl or avif to convert it",
                 other.name()
             )),
         },
@@ -175,6 +176,11 @@ pub fn effective_lossless(settings: &Settings, src: Format, dst: Format, bytes: 
                         || (settings.distance.is_none() && settings.quality == Some(100.0))
                 }
             }
+        },
+        Format::Avif => match settings.mode {
+            Mode::Lossless => true,
+            Mode::Lossy => false,
+            Mode::Default => settings.quality.is_some_and(|q| q >= 100.0),
         },
         Format::WebP => match settings.mode {
             Mode::Lossless => true,
@@ -475,6 +481,7 @@ fn encode_route(
     let t = Instant::now();
     let mut enc = match dst {
         Format::JpegXl => formats::jpegxl::encode(ctx, &dec.raster, &dec.metadata)?,
+        Format::Avif => formats::avif::encode(ctx, &dec.raster, &dec.metadata)?,
         Format::WebP => formats::webp::encode_with_mode(ctx, &dec.raster, &dec.metadata, lossless)?,
         Format::Jpeg => formats::jpeg::encode(ctx, &dec.raster, &dec.metadata)?,
         Format::Png => formats::png::encode(ctx, &dec.raster, &dec.metadata)?,
@@ -521,6 +528,7 @@ fn verify_route(
     }
     match dst {
         Format::JpegXl => formats::jpegxl::verify_pixels(ctx, need(raster)?, out, was_lossless),
+        Format::Avif => formats::avif::verify(ctx, need(raster)?, out, was_lossless),
         Format::WebP => formats::webp::verify(ctx, need(raster)?, out, was_lossless),
         Format::Png => formats::png::verify_raster(ctx, need(raster)?, out),
         Format::Jpeg => formats::jpeg::verify_decodable(ctx, raster, out),

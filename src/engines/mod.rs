@@ -3,12 +3,14 @@
 //!
 //! * `libwebp`    - webmproject/libwebp (encode + decode + mux)
 //! * `libjxl`     - libjxl/libjxl (encode, lossless JPEG transcoding, decode)
+//! * `libavif`    - AOMediaCodec/libavif + libaom (AVIF encode + decode)
 //! * `mozjpeg`    - MozJPEG (JPEG pixel decode / encode for conversions)
 //! * `jpegoptim`  - jpegoptim optimization core (lossless Huffman/progressive optimization)
 //! * `oxipng`     - OxiPNG library with Zopfli
 
 pub mod ffi;
 pub mod jpegoptim;
+pub mod libavif;
 pub mod libjxl;
 pub mod libwebp;
 pub mod mozjpeg;

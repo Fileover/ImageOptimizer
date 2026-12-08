@@ -2,7 +2,7 @@
 
 use crate::cli::{Cli, TargetFormat};
 use crate::config::{Mode, Settings};
-use crate::engines::{libjxl, libwebp, mozjpeg, oxipng};
+use crate::engines::{libavif, libjxl, libwebp, mozjpeg, oxipng};
 use crate::errors::{Error, Result};
 use crate::image::identification::{identify, Format};
 use crate::logging;
@@ -32,6 +32,7 @@ pub fn codec_versions() -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     m.insert("libjxl (encoder)".into(), libjxl::encoder_version());
     m.insert("libjxl (decoder)".into(), libjxl::decoder_version());
+    m.insert("libavif".into(), libavif::version());
     m.insert("libwebp (encoder)".into(), libwebp::version());
     m.insert("mozjpeg".into(), mozjpeg::version());
     m.insert("jpegoptim (core)".into(), "1.5.6".into());
@@ -52,7 +53,7 @@ pub fn version_text() -> String {
 pub fn intro_text() -> String {
     format!(
         "{APP_NAME} {APP_VERSION} - single-executable image optimizer and converter\n\
-         Engines: libjxl {} | libwebp {} | {} + jpegoptim 1.5.6 | oxipng {}\n\
+         Engines: libjxl {} | libavif {} | libwebp {} | {} + jpegoptim 1.5.6 | oxipng {}\n\
          \n\
          Usage:\n\
            {APP_NAME} [OPTIONS] <INPUT> <OUTPUT>\n\
@@ -61,6 +62,7 @@ pub fn intro_text() -> String {
            {APP_NAME} photo.png photo.jxl\n\
            {APP_NAME} --distance=0 --effort=11 --allow_expert_options --brotli_effort=11 photo.png photo.jxl\n\
            {APP_NAME} --lossless --max-compression photo.png photo.jxl\n\
+           {APP_NAME} -q 60 -s 4 photo.png photo.avif\n\
            {APP_NAME} -q 80 -m 6 --sharp_yuv photo.png photo.webp\n\
            {APP_NAME} --opt max -z photo.png optimized.png\n\
            {APP_NAME} --max=85 --all-progressive photo.jpg optimized.jpg\n\
@@ -69,6 +71,7 @@ pub fn intro_text() -> String {
          \n\
          Run '{APP_NAME} --help' for all options, '--list-formats' for formats, or '--version' for details.\n",
         libjxl::encoder_version(),
+        libavif::version(),
         libwebp::version(),
         mozjpeg::version(),
         oxipng::version(),
@@ -76,7 +79,7 @@ pub fn intro_text() -> String {
 }
 
 pub fn formats_text() -> &'static str {
-    "Input formats (detected by file signature, not by extension):\n  PNG (incl. APNG, optimized in place only)\n  JPEG (baseline/progressive/arithmetic decode)\n  WebP (still images; animated WebP is refused)\n  JPEG XL (still images; animated JPEG XL is refused)\n  BMP, TIFF, GIF (GIF: single-frame only; animated GIF is refused)\n\nOutput formats (--format) and upstream defaults (add --lossless for strict lossless, --max-compression for maximum effort):\n  jxl       JPEG XL via libjxl (cjxl defaults: d=1.0, e=7, brotli_effort=9; lossless JPEG transcode for JPEGs)\n  webp      WebP via libwebp (cwebp defaults: lossy q=75, m=4, alpha_q=100; --lossless / --lossless-preset 0..9 / --exact)\n  jpeg      JPEG: jpegoptim core (lossless default, --max=N for lossy) for JPEGs; MozJPEG cjpeg (q=75, progressive, trellis) for conversions\n  png       PNG via OxiPNG (--opt 2 libdeflate default; -z/--zopfli for Zopfli, -a/--alpha for transparent RGB)\n  original  optimize each file in its own format (PNG, JPEG, WebP, JPEG XL)\n"
+    "Input formats (detected by file signature, not by extension):\n  PNG (incl. APNG, optimized in place only)\n  JPEG (baseline/progressive/arithmetic decode)\n  WebP (still images; animated WebP is refused)\n  JPEG XL (still images; animated JPEG XL is refused)\n  AVIF (still images, 8/10/12-bit; animated AVIF is refused)\n  BMP, TIFF, GIF (GIF: single-frame only; animated GIF is refused)\n\nOutput formats (--format) and upstream defaults (add --lossless for strict lossless, --max-compression for maximum effort):\n  jxl       JPEG XL via libjxl (cjxl defaults: d=1.0, e=7, brotli_effort=9; lossless JPEG transcode for JPEGs)\n  avif      AVIF via libavif + libaom (avifenc defaults: lossy q=60, alpha_q=100, speed=6; --lossless / -q 100 for lossless)\n  webp      WebP via libwebp (cwebp defaults: lossy q=75, m=4, alpha_q=100; --lossless / --lossless-preset 0..9 / --exact)\n  jpeg      JPEG: jpegoptim core (lossless default, --max=N for lossy) for JPEGs; MozJPEG cjpeg (q=75, progressive, trellis) for conversions\n  png       PNG via OxiPNG (--opt 2 libdeflate default; -z/--zopfli for Zopfli, -a/--alpha for transparent RGB)\n  original  optimize each file in its own format (PNG, JPEG, WebP, JPEG XL, AVIF)\n"
 }
 
 struct Job {
@@ -92,6 +95,7 @@ fn target_format_from_extension(p: &Path) -> Option<TargetFormat> {
         "jpg" | "jpeg" | "jpe" | "jfif" => Some(TargetFormat::Jpeg),
         "webp" => Some(TargetFormat::Webp),
         "jxl" => Some(TargetFormat::Jxl),
+        "avif" => Some(TargetFormat::Avif),
         _ => None,
     }
 }
@@ -109,11 +113,11 @@ fn is_single_file_output(input: &Path, output: &Path) -> bool {
     output.is_file() || output.extension().is_some()
 }
 
-/// Reads up to 32 bytes and identifies the format by signature along with file size.
+/// Reads up to 64 bytes and identifies the format by signature along with file size.
 fn sniff(p: &Path) -> Option<(Format, u64)> {
     let mut f = std::fs::File::open(long_path(p)).ok()?;
     let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut buf = [0u8; 32];
+    let mut buf = [0u8; 64];
     let mut n = 0;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {
@@ -172,7 +176,7 @@ fn execute(mut settings: Settings) -> Result<i32> {
             settings.format = inferred;
         } else if let Some(ext) = settings.output.extension() {
             return Err(Error::Invalid(format!(
-                "unsupported output format extension '.{}' in {} (supported: .png, .jpg, .jpeg, .webp, .jxl; or pass --format)",
+                "unsupported output format extension '.{}' in {} (supported: .png, .jpg, .jpeg, .webp, .jxl, .avif; or pass --format)",
                 ext.to_string_lossy(),
                 settings.output.display()
             )));
@@ -186,6 +190,9 @@ fn execute(mut settings: Settings) -> Result<i32> {
                 }
                 TargetFormat::Jxl if q < 100.0 => {
                     return Err(Error::Invalid("--quality < 100 cannot be combined with --lossless for JPEG XL".into()));
+                }
+                TargetFormat::Avif if q < 100.0 => {
+                    return Err(Error::Invalid("--quality < 100 cannot be combined with --lossless for AVIF".into()));
                 }
                 _ => {}
             }

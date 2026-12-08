@@ -2,6 +2,7 @@
 //! raster preparation rules and result verification for each output format.
 //! Engines (`crate::engines`) do the actual coding.
 
+pub mod avif;
 pub mod jpeg;
 pub mod jpegxl;
 pub mod png;

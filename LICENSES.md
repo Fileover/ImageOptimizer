@@ -5,7 +5,7 @@
 | Component | License | Effect |
 |---|---|---|
 | jpegoptim 1.5.6 | GPL-3.0-or-later | Its optimizer logic is adapted into `native/shims/shim_jpegoptim.c` and `jpegmarker.c` is compiled in. The combined work is therefore a derivative and must be distributed under GPL-3.0-or-later. |
-| libjxl, libwebp, MozJPEG/libjpeg-turbo/IJG, brotli, skcms, highway | BSD-3 / MIT / Apache-2.0 / IJG / zlib | GPL-compatible; notices must be kept (done in `THIRD-PARTY-NOTICES.md`). Apache-2.0 is compatible with GPL-3.0. |
+| libjxl, libavif, aom, libwebp, MozJPEG/libjpeg-turbo/IJG, brotli, skcms, highway | BSD-2 / BSD-3 / MIT / Apache-2.0 / IJG / zlib | GPL-compatible; notices must be kept (done in `THIRD-PARTY-NOTICES.md`). Apache-2.0 is compatible with GPL-3.0. |
 | oxipng, zopfli, libdeflater, other Rust crates | MIT / Apache-2.0 / Unlicense | GPL-3.0 compatible. |
 
 Obligations when distributing the binary: ship `LICENSE` (GPL-3.0) and `THIRD-PARTY-NOTICES.md` (both are staged in `dist/`),

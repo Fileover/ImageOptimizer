@@ -14,6 +14,8 @@ use std::path::PathBuf;
 pub enum TargetFormat {
     /// JPEG XL (libjxl / cjxl)
     Jxl,
+    /// AVIF (libavif + libaom / avifenc)
+    Avif,
     /// WebP (libwebp / cwebp)
     Webp,
     /// JPEG (jpegoptim core for JPEG sources, MozJPEG for conversions)
@@ -41,10 +43,10 @@ pub enum JpegModeArg {
 #[command(
     name = "ImageOptimizer",
     override_usage = "ImageOptimizer [OPTIONS] <INPUT> <OUTPUT>",
-    about = "Optimize and convert images with libjxl (cjxl), libwebp (cwebp), jpegoptim (MozJPEG) and OxiPNG in one executable.",
-    long_about = "Optimize and convert images with libjxl (cjxl), libwebp (cwebp), jpegoptim (MozJPEG) and OxiPNG in one executable.\n\nEach output format follows the default behavior and flags of its upstream tool:\n  JXL  (cjxl)      : d=1.0, e=7, brotli_effort=9 (lossless JPEG transcode for JPEGs)\n  WebP (cwebp)     : lossy q=75, m=4, alpha_q=100\n  JPEG (jpegoptim) : lossless Huffman for JPEGs; MozJPEG cjpeg q=75 progressive/trellis for conversions\n  PNG  (oxipng)    : lossless --opt 2 (libdeflate); add -z/--zopfli for Zopfli\n\nUse --lossless for strict lossless mode and --max-compression for maximum effort across all codecs. Source files are never modified.",
+    about = "Optimize and convert images with libjxl (cjxl), libavif (avifenc), libwebp (cwebp), jpegoptim (MozJPEG) and OxiPNG in one executable.",
+    long_about = "Optimize and convert images with libjxl (cjxl), libavif (avifenc), libwebp (cwebp), jpegoptim (MozJPEG) and OxiPNG in one executable.\n\nEach output format follows the default behavior and flags of its upstream tool:\n  JXL  (cjxl)      : d=1.0, e=7, brotli_effort=9 (lossless JPEG transcode for JPEGs)\n  AVIF (avifenc)   : lossy q=60, alpha_q=100, speed=6 (--lossless / -q 100 for lossless)\n  WebP (cwebp)     : lossy q=75, m=4, alpha_q=100\n  JPEG (jpegoptim) : lossless Huffman for JPEGs; MozJPEG cjpeg q=75 progressive/trellis for conversions\n  PNG  (oxipng)    : lossless --opt 2 (libdeflate); add -z/--zopfli for Zopfli\n\nUse --lossless for strict lossless mode and --max-compression for maximum effort across all codecs. Source files are never modified.",
     disable_version_flag = true,
-    after_help = "EXAMPLES:\n  ImageOptimizer --distance=0 --effort=11 --allow_expert_options --brotli_effort=11 test.png out.jxl\n  ImageOptimizer --lossless --max-compression test.png out.jxl\n  ImageOptimizer -q 80 -m 6 --sharp_yuv test.png out.webp\n  ImageOptimizer --lossless -q 100 -m 6 --exact test.png out.webp\n  ImageOptimizer --opt max -z test.png out.png\n  ImageOptimizer --max=85 --all-progressive test.jpg out.jpg\n  ImageOptimizer --resize 256 --lossless --max-compression test.png thumb.jxl\n  ImageOptimizer --format jxl --recursive --input D:\\Images --output D:\\Output"
+    after_help = "EXAMPLES:\n  ImageOptimizer --distance=0 --effort=11 --allow_expert_options --brotli_effort=11 test.png out.jxl\n  ImageOptimizer --lossless --max-compression test.png out.jxl\n  ImageOptimizer -q 60 -s 4 test.png out.avif\n  ImageOptimizer -q 80 -m 6 --sharp_yuv test.png out.webp\n  ImageOptimizer --lossless -q 100 -m 6 --exact test.png out.webp\n  ImageOptimizer --opt max -z test.png out.png\n  ImageOptimizer --max=85 --all-progressive test.jpg out.jpg\n  ImageOptimizer --resize 256 --lossless --max-compression test.png thumb.jxl\n  ImageOptimizer --format jxl --recursive --input D:\\Images --output D:\\Output"
 )]
 pub struct Cli {
     /// Input file or directory
@@ -70,12 +72,12 @@ pub struct Cli {
     /// Force lossy compression even where the upstream default is lossless (JPEG->JPEG, JPEG->JXL)
     #[arg(long, visible_alias = "allow-lossy")]
     pub lossy: bool,
-    /// Maximum compression preset across all codecs (JXL e=11/10 + brotli 11, WebP m=6, PNG opt=6 + Zopfli, JPEG auto)
+    /// Maximum compression preset across all codecs (JXL e=11/10 + brotli 11, AVIF s=0, WebP m=6, PNG opt=6 + Zopfli, JPEG auto)
     #[arg(long, alias = "best")]
     pub max_compression: bool,
 
     // ---- Shared quality
-    /// Codec-specific quality 0-100 (cwebp default 75, MozJPEG default 75, jpegoptim --max, cjxl mapped to distance)
+    /// Codec-specific quality 0-100 (avifenc default 60, cwebp default 75, MozJPEG default 75, jpegoptim --max, cjxl mapped to distance)
     #[arg(short, long, visible_alias = "max", value_name = "0-100")]
     pub quality: Option<f32>,
 
@@ -96,6 +98,11 @@ pub struct Cli {
     #[arg(long = "lossless_jpeg", alias = "lossless-jpeg", value_name = "0|1", help_heading = "JPEG XL (cjxl)")]
     pub lossless_jpeg: Option<u8>,
 
+    // ---- AVIF (avifenc / libavif)
+    /// AVIF encoder speed 0-10 (0 = slowest/best, 10 = fastest; avifenc default: 6, --max-compression: 0)
+    #[arg(short, long, value_name = "0-10", help_heading = "AVIF (avifenc)")]
+    pub speed: Option<i32>,
+
     // ---- WebP (cwebp)
     /// WebP compression method 0-6 (cwebp default: 4)
     #[arg(short, long, value_name = "0-6", help_heading = "WebP (cwebp)")]
@@ -103,8 +110,8 @@ pub struct Cli {
     /// WebP lossless preset 0-9 (cwebp -z: activates lossless mode and sets effort preset)
     #[arg(long, alias = "webp-z", value_name = "0-9", conflicts_with = "lossy", help_heading = "WebP (cwebp)")]
     pub lossless_preset: Option<i32>,
-    /// WebP alpha-channel quality 0-100 (cwebp default: 100)
-    #[arg(long = "alpha_q", visible_alias = "alpha-quality", value_name = "0-100", help_heading = "WebP (cwebp)")]
+    /// Alpha-channel quality 0-100 for WebP and AVIF (default: 100)
+    #[arg(long = "alpha_q", visible_alias = "alpha-quality", alias = "qalpha", value_name = "0-100", help_heading = "WebP (cwebp)")]
     pub alpha_quality: Option<i32>,
     /// Preserve exact RGB values under fully transparent pixels in lossless WebP (cwebp -exact)
     #[arg(long, help_heading = "WebP (cwebp)")]

@@ -88,6 +88,16 @@ pub struct JxlParams {
 }
 
 #[repr(C)]
+pub struct AvifParams {
+    pub lossless: c_int,
+    pub quality: c_int,
+    pub alpha_quality: c_int,
+    pub speed: c_int,
+    pub threads: c_int,
+    pub store_metadata: c_int,
+}
+
+#[repr(C)]
 pub struct JpegEncParams {
     pub quality: c_int,
     pub progressive: c_int,
@@ -172,6 +182,24 @@ extern "C" {
         len: usize,
         threads: c_int,
         jpeg_out: *mut IoBuffer,
+        err: *mut c_char,
+    ) -> c_int;
+
+    pub fn shim_avif_version() -> *const c_char;
+    pub fn shim_avif_codec_versions(buf: *mut c_char, len: usize);
+    pub fn shim_avif_encode(
+        input: *const IoImage,
+        p: *const AvifParams,
+        out: *mut IoBuffer,
+        err: *mut c_char,
+    ) -> c_int;
+    pub fn shim_avif_decode(
+        data: *const u8,
+        len: usize,
+        max_pixels: u64,
+        threads: c_int,
+        orientation_out: *mut c_int,
+        out: *mut IoImage,
         err: *mut c_char,
     ) -> c_int;
 

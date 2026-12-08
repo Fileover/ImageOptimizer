@@ -10,6 +10,7 @@ pub enum Format {
     Jpeg,
     WebP,
     JpegXl,
+    Avif,
     Bmp,
     Tiff,
     Gif,
@@ -22,6 +23,7 @@ impl Format {
             Format::Jpeg => "JPEG",
             Format::WebP => "WebP",
             Format::JpegXl => "JPEG XL",
+            Format::Avif => "AVIF",
             Format::Bmp => "BMP",
             Format::Tiff => "TIFF",
             Format::Gif => "GIF",
@@ -33,6 +35,7 @@ impl Format {
             Format::Jpeg => "jpg",
             Format::WebP => "webp",
             Format::JpegXl => "jxl",
+            Format::Avif => "avif",
             Format::Bmp => "bmp",
             Format::Tiff => "tiff",
             Format::Gif => "gif",
@@ -42,6 +45,7 @@ impl Format {
     pub fn output_dir(self) -> &'static str {
         match self {
             Format::JpegXl => "JPEG-XL",
+            Format::Avif => "AVIF",
             Format::WebP => "WebP",
             Format::Jpeg => "JPEG",
             Format::Png => "PNG",
@@ -51,7 +55,7 @@ impl Format {
         }
     }
     pub fn is_output_format(self) -> bool {
-        matches!(self, Format::Png | Format::Jpeg | Format::WebP | Format::JpegXl)
+        matches!(self, Format::Png | Format::Jpeg | Format::WebP | Format::JpegXl | Format::Avif)
     }
 }
 
@@ -66,6 +70,8 @@ pub fn identify(d: &[u8]) -> Option<Format> {
         || d.starts_with(&[0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A])
     {
         Some(Format::JpegXl)
+    } else if is_avif_ftyp(d) {
+        Some(Format::Avif)
     } else if d.starts_with(b"BM")
         && d.len() >= 18
         && matches!(u32::from_le_bytes([d[14], d[15], d[16], d[17]]), 12 | 40 | 52 | 56 | 64 | 108 | 124)
@@ -80,11 +86,36 @@ pub fn identify(d: &[u8]) -> Option<Format> {
     }
 }
 
+/// Detects an AVIF/AVIS ISO BMFF `ftyp` box by major or compatible brand.
+fn is_avif_ftyp(d: &[u8]) -> bool {
+    if d.len() < 12 || &d[4..8] != b"ftyp" {
+        return false;
+    }
+    let box_size = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) as usize;
+    if box_size < 12 {
+        return false;
+    }
+    let major = &d[8..12];
+    if major == b"avif" || major == b"avis" {
+        return true;
+    }
+    let end = box_size.min(d.len());
+    let mut i = 16usize;
+    while i + 4 <= end {
+        let brand = &d[i..i + 4];
+        if brand == b"avif" || brand == b"avis" {
+            return true;
+        }
+        i += 4;
+    }
+    false
+}
+
 /// Extensions that make an *unrecognized* file worth reporting as skipped.
 pub fn has_image_extension(p: &Path) -> bool {
     matches!(
         p.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref(),
-        Some("png" | "jpg" | "jpeg" | "jpe" | "jfif" | "webp" | "jxl" | "bmp" | "tif" | "tiff" | "gif")
+        Some("png" | "jpg" | "jpeg" | "jpe" | "jfif" | "webp" | "jxl" | "avif" | "bmp" | "tif" | "tiff" | "gif")
     )
 }
 

@@ -8,3 +8,5 @@
 /native/libjxl/
 /native/libjpeg/
 /native/jpegoptim/
+/native/aom/
+/native/libavif/

@@ -39,6 +39,9 @@ fn format_detection_uses_signatures_not_extensions() {
     assert_eq!(identify(b"RIFF\x00\x00\x00\x00WEBPVP8 "), Some(Format::WebP));
     assert_eq!(identify(b"\xFF\x0A\x00\x00"), Some(Format::JpegXl));
     assert_eq!(identify(b"\x00\x00\x00\x0CJXL \x0D\x0A\x87\x0A"), Some(Format::JpegXl));
+    assert_eq!(identify(b"\x00\x00\x00\x1Cftypavif\x00\x00\x00\x00avifmif1miaf"), Some(Format::Avif));
+    assert_eq!(identify(b"\x00\x00\x00\x1Cftypmif1\x00\x00\x00\x00miafMA1Bavif"), Some(Format::Avif));
+    assert_eq!(identify(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"), None);
     assert_eq!(identify(b"BM\x00\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00"), Some(Format::Bmp));
     assert_eq!(identify(b"II*\0\x08\0\0\0"), Some(Format::Tiff));
     assert_eq!(identify(b"GIF89a\x01\x00\x01\x00"), Some(Format::Gif));

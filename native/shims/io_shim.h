@@ -107,6 +107,23 @@ int shim_jxl_decode(const uint8_t *data, size_t len, uint64_t max_pixels, int th
 int shim_jxl_decode_jpeg(const uint8_t *data, size_t len, int threads, io_buffer *jpeg_out,
                          char *err);
 
+/* ------------------------------------------------------------------ libavif */
+typedef struct {
+    int lossless;       /* 1 = lossless (q=100, IDENTITY matrix, YUV444/YUV400) */
+    int quality;        /* 0..100 (avifenc default: 60)                         */
+    int alpha_quality;  /* 0..100 (avifenc default: 100)                        */
+    int speed;          /* 0..10 (0 slowest, 10 fastest; avifenc default: 6)    */
+    int threads;        /* >= 1                                                 */
+    int store_metadata; /* 1 = write Exif / XMP                                 */
+} avif_params;
+
+const char *shim_avif_version(void);
+void shim_avif_codec_versions(char *buf, size_t len);
+int shim_avif_encode(const io_image *in, const avif_params *p, io_buffer *out, char *err);
+/* orientation_out receives EXIF orientation 1..8 derived from irot/imir boxes (1 if none). */
+int shim_avif_decode(const uint8_t *data, size_t len, uint64_t max_pixels, int threads,
+                     int *orientation_out, io_image *out, char *err);
+
 /* ----------------------------------------------------------- MozJPEG decode/encode */
 typedef struct {
     int quality;     /* 0..100 */

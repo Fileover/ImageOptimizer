@@ -7,6 +7,8 @@
 //!   native/libjpeg    mozilla/mozjpeg       (IJG / BSD-3 / zlib)
 //!   native/jpegoptim  tjko/jpegoptim        (GPL-3.0-or-later) - only jpegmarker.c is compiled;
 //!                                            the optimization core is adapted in native/shims.
+//!   native/aom        aomedia/aom           (BSD-2-Clause, AV1 codec for libavif)
+//!   native/libavif    AOMediaCodec/libavif  (BSD-2-Clause)
 //!
 //! Nothing here downloads anything: run scripts/bootstrap.ps1 (or the git commands in
 //! BUILDING.md) first. No external codec DLL/EXE is produced or required.
@@ -22,7 +24,7 @@ fn main() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let is_msvc = target_env == "msvc";
 
-    for sub in ["libwebp", "libjxl", "libjpeg", "jpegoptim"] {
+    for sub in ["libwebp", "libjxl", "libjpeg", "jpegoptim", "aom", "libavif"] {
         let dir = native.join(sub);
         if !dir.join("CMakeLists.txt").exists() && sub != "jpegoptim" {
             panic!(
@@ -95,6 +97,52 @@ fn main() {
             .define("JPEGXL_WARNINGS_AS_ERRORS", "OFF");
     });
 
+    // -------------------------------------------------------------- aom + libavif
+    let perl_exe = find_perl();
+    let has_asm = find_in_path("nasm").is_some() || find_in_path("yasm").is_some();
+    let aom = cmake_static("aom", &native.join("aom"), is_msvc, |c| {
+        c.define("ENABLE_DOCS", "0")
+            .define("ENABLE_EXAMPLES", "0")
+            .define("ENABLE_TESTDATA", "0")
+            .define("ENABLE_TESTS", "0")
+            .define("ENABLE_TOOLS", "0")
+            .define("CONFIG_LIBYUV", "0")
+            .define("CONFIG_WEBM_IO", "0")
+            .define("CONFIG_AV1_DECODER", "1")
+            .define("CONFIG_AV1_ENCODER", "1")
+            .define("CONFIG_AV1_HIGHBITDEPTH", "1");
+        if find_in_path("nasm").is_some() {
+            c.define("ENABLE_NASM", "ON");
+        } else if !has_asm {
+            c.define("AOM_TARGET_CPU", "generic");
+        }
+        if let Some(p) = &perl_exe {
+            c.define("PERL_EXECUTABLE", p);
+        }
+    });
+    let aom_lib = aom
+        .libs
+        .iter()
+        .find(|p| lib_stem(p) == "aom")
+        .expect("static library 'aom' was not produced by the native build")
+        .clone();
+
+    let avif = cmake_static("libavif", &native.join("libavif"), is_msvc, |c| {
+        c.define("AVIF_CODEC_AOM", "SYSTEM")
+            .define("AVIF_CODEC_AOM_DECODE", "ON")
+            .define("AVIF_CODEC_AOM_ENCODE", "ON")
+            .define("AOM_INCLUDE_DIR", aom.out_dir.join("include"))
+            .define("AOM_LIBRARY", &aom_lib)
+            .define("AVIF_LIBYUV", "OFF")
+            .define("AVIF_LIBSHARPYUV", "OFF")
+            .define("AVIF_ZLIBPNG", "OFF")
+            .define("AVIF_JPEG", "OFF")
+            .define("AVIF_LIBXML2", "OFF")
+            .define("AVIF_BUILD_APPS", "OFF")
+            .define("AVIF_BUILD_TESTS", "OFF")
+            .define("AVIF_ENABLE_WERROR", "OFF");
+    });
+
     // ------------------------------------------------------------------ shims
     let mut cc = cc::Build::new();
     cc.warnings(true)
@@ -106,9 +154,12 @@ fn main() {
         .include(jxl.out_dir.join("include"))
         .include(native.join("libjxl/lib/include"))
         .include(jxl.build_dir.join("lib/include")) // generated jxl/version.h, jxl_export.h
+        .include(avif.out_dir.join("include"))
+        .include(native.join("libavif/include"))
         .file(native.join("shims/shim_common.c"))
         .file(native.join("shims/shim_webp.c"))
         .file(native.join("shims/shim_jxl.c"))
+        .file(native.join("shims/shim_avif.c"))
         .file(native.join("shims/shim_jpeg.c"))
         .file(native.join("shims/shim_jpegoptim.c"))
         .file(native.join("jpegoptim/jpegmarker.c")); // upstream file, unmodified
@@ -129,6 +180,8 @@ fn main() {
     // Link order matters for GNU ld: dependents first, then their dependencies.
     link_named(&jxl.libs, &["jxl_threads", "jxl", "jxl_cms", "skcms"], is_msvc);
     link_named(&jxl.libs, &["brotlienc", "brotlidec", "brotlicommon", "hwy"], is_msvc);
+    link_named(&avif.libs, &["avif"], is_msvc);
+    link_named(&aom.libs, &["aom"], is_msvc);
     link_named(&webp.libs, &["webpmux", "webpdemux", "webp", "sharpyuv"], is_msvc);
     link_named(&moz.libs, &["jpeg"], is_msvc);
 
@@ -149,6 +202,47 @@ fn native_cpu_flag(is_msvc: bool) -> Option<&'static str> {
         ("avx2", false) => Some("-march=x86-64-v3"),
         _ => None,
     }
+}
+
+fn find_in_path(cmd: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    for dir in env::split_paths(&path_var) {
+        for ext in exts {
+            let cand = dir.join(format!("{cmd}{ext}"));
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// Locates Perl for libaom RTCD generation, falling back to Git for Windows' bundled perl.exe.
+fn find_perl() -> Option<PathBuf> {
+    if let Some(p) = find_in_path("perl") {
+        return Some(p);
+    }
+    if cfg!(windows) {
+        for cand in [
+            r"C:\Program Files\Git\usr\bin\perl.exe",
+            r"C:\Program Files (x86)\Git\usr\bin\perl.exe",
+        ] {
+            let p = PathBuf::from(cand);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        if let Some(git) = find_in_path("git") {
+            if let Some(root) = git.parent().and_then(Path::parent) {
+                let p = root.join("usr").join("bin").join("perl.exe");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 struct Built {

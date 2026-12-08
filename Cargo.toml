@@ -3,7 +3,7 @@ name = "image-optimizer"
 version = "0.1.1"
 edition = "2021"
 rust-version = "1.85"
-description = "Single-executable image optimizer integrating libjxl, libwebp, jpegoptim (MozJPEG) and OxiPNG (Zopfli)"
+description = "Single-executable image optimizer integrating libjxl, libavif (libaom), libwebp, jpegoptim (MozJPEG) and OxiPNG (Zopfli)"
 license = "GPL-3.0-or-later"
 build = "build.rs"
 

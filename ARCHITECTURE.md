@@ -5,14 +5,14 @@ src/
   main.rs / app.rs         CLI entry, discovery, scheduling, progress, reports, exit codes
   cli.rs config.rs         clap options; JSON config merge (CLI > file > defaults); mode & range validation
   processing/              pipeline.rs (per file, effective mode routing), scheduler.rs (jobs x threads x memory)
-  formats/                 jpegxl.rs webp.rs jpeg.rs png.rs : upstream defaults, max optimization, --lossless, verify
-  engines/                 libjxl.rs libwebp.rs mozjpeg.rs jpegoptim.rs oxipng.rs : safe wrappers; ffi.rs raw FFI
+  formats/                 jpegxl.rs avif.rs webp.rs jpeg.rs png.rs : upstream defaults, max optimization, --lossless, verify
+  engines/                 libjxl.rs libavif.rs libwebp.rs mozjpeg.rs jpegoptim.rs oxipng.rs : safe wrappers; ffi.rs raw FFI
   image/                   identification (magic bytes), decoder, encoder (PNG writer), color (Raster), metadata
   reporting/               statistics, csv, json
   utils/                   filesystem (long paths, scan, output planner), temporary_files (atomic write), formatting
 native/
   shims/                   C shims including the real upstream headers; flat ABI in io_shim.h
-  libwebp libjxl libjpeg jpegoptim   pinned, unmodified upstream sources
+  libwebp libjxl aom libavif libjpeg jpegoptim   pinned, unmodified upstream sources
 build.rs                   builds the upstream CMake projects statically + the shims
 ```
 

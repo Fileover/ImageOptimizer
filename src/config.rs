@@ -33,6 +33,7 @@ pub struct FileConfig {
     pub allow_expert_options: Option<bool>,
     pub brotli_effort: Option<i32>,
     pub lossless_jpeg: Option<bool>,
+    pub speed: Option<i32>,
     pub method: Option<i32>,
     pub lossless_preset: Option<i32>,
     pub alpha_quality: Option<i32>,
@@ -75,6 +76,7 @@ pub struct Settings {
     pub allow_expert_options: bool,
     pub brotli_effort: Option<i32>,
     pub lossless_jpeg: Option<bool>,
+    pub speed: Option<i32>,
     pub method: Option<i32>,
     pub lossless_preset: Option<i32>,
     pub alpha_quality: Option<i32>,
@@ -112,6 +114,11 @@ pub const DEFAULT_JXL_BROTLI_EFFORT: i32 = 9; // cjxl --brotli_effort 9
 pub const MAX_JXL_EFFORT_LOSSY: i32 = 10;
 pub const MAX_JXL_EFFORT_LOSSLESS: i32 = 11; // requires expert options
 pub const MAX_JXL_BROTLI_EFFORT: i32 = 11;
+
+// Upstream avifenc (libavif) defaults & max-compression targets.
+pub const DEFAULT_AVIF_QUALITY: f32 = 60.0; // avifenc default quality
+pub const DEFAULT_AVIF_SPEED: i32 = 6; // avifenc -s 6
+pub const MAX_AVIF_SPEED: i32 = 0; // avifenc -s 0 (slowest / best)
 
 // Upstream cwebp (libwebp) defaults & max-compression targets.
 pub const DEFAULT_WEBP_QUALITY: f32 = 75.0; // cwebp -q 75
@@ -214,6 +221,7 @@ impl Settings {
             Some(v) => return Err(Error::Invalid(format!("--lossless_jpeg must be 0 or 1 (got {v})"))),
             None => file.lossless_jpeg,
         };
+        let speed = cli.speed.or(file.speed);
         let method = cli.method.or(file.method);
         let lossless_preset = cli.lossless_preset.or(file.lossless_preset);
         let alpha_quality = cli.alpha_quality.or(file.alpha_quality);
@@ -245,6 +253,9 @@ impl Settings {
         if let Some(b) = brotli_effort {
             range("--brotli_effort", b, 0, 11)?;
         }
+        if let Some(sp) = speed {
+            range("--speed", sp, 0, 10)?;
+        }
         if let Some(m) = method {
             range("--method", m, 0, 6)?;
         }
@@ -273,6 +284,9 @@ impl Settings {
                     }
                     Some(TargetFormat::Jxl) if q < 100.0 => {
                         return Err(Error::Invalid("--quality < 100 cannot be combined with --lossless for JPEG XL".into()));
+                    }
+                    Some(TargetFormat::Avif) if q < 100.0 => {
+                        return Err(Error::Invalid("--quality < 100 cannot be combined with --lossless for AVIF".into()));
                     }
                     _ => {}
                 }
@@ -349,6 +363,7 @@ impl Settings {
             allow_expert_options,
             brotli_effort,
             lossless_jpeg,
+            speed,
             method,
             lossless_preset,
             alpha_quality,
