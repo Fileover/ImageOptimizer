@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-12-08
+* Added native static AVIF decode and encode support via `libavif` 1.4.2 + `libaom` 3.14.1 (zero external DLLs).
+* Added ISO BMFF `ftyp` (`avif`/`avis`) signature detection with 8/10/12-bit still image decoding, animated AVIF
+  refusal, ICC/EXIF/XMP preservation, and `irot`/`imir` ↔ EXIF orientation mapping.
+* Added `--format avif` output engine following `avifenc` defaults (`-q 60`, `--qalpha 100`, `--speed 6`), plus
+  `-s`/`--speed 0..10`, `--qalpha`, `--max-compression` (`speed=0`), and strict `--lossless` / `-q 100`
+  (`YUV444` + `IDENTITY` for color, `YUV400` + `BT601` for monochrome, with zero-allocation pixel verification).
+* Updated documentation, third-party license notices (libavif BSD-2-Clause, AOM BSD-2-Clause + AOM Patent License
+  1.0), CI caches, and standalone verification checks.
+
 ## 0.1.1 — 2026-12-08
 * Fixed OxiPNG thread pool starvation in single-file and low-`--jobs` runs: the Rayon pool is now sized to
   `active_jobs × threads` while keeping at most `active_jobs` files in flight, dramatically speeding up PNG
