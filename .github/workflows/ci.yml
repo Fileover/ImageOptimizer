@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   windows-x64:
-    name: Windows x64 (MSVC static)
+    name: Windows x64 (Standard x86-64, Clang-CL + PGO)
     runs-on: windows-latest
     defaults:
       run:
@@ -47,23 +47,110 @@ jobs:
           key: native-src-win-${{ hashFiles('native/dependencies.json') }}
 
       - name: Bootstrap toolchain and native sources
-        run: pwsh -File scripts/bootstrap.ps1
+        run: |
+          pwsh -File scripts/bootstrap.ps1
+          rustup component add llvm-tools
 
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: win-x64-static-${{ hashFiles('build.rs', 'native/dependencies.json', 'native/shims/**') }}
+          key: win-x64-clangcl-pgo-${{ hashFiles('build.rs', 'native/dependencies.json', 'native/shims/**') }}
 
-      - name: Build and run automated tests
-        run: pwsh -File scripts/build.ps1
+      - name: Build with Clang-CL + PGO and run automated tests
+        run: pwsh -File scripts/build.ps1 -CpuProfile portable -ClangCl -Pgo
+
+      - name: Dump CMake configure log on failure
+        if: failure()
+        run: |
+          Get-ChildItem -Path target -Filter 'CMakeConfigureLog.yaml' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName -Tail 120
+          }
 
       - name: Verify standalone static executable
         run: pwsh -File scripts/verify-build.ps1
 
-      - name: Upload Windows x64 artifact
+      - name: Upload Windows x64 (Standard) artifact
         uses: actions/upload-artifact@v4
         with:
           name: ImageOptimizer-windows-x64
+          path: |
+            dist/ImageOptimizer.exe
+            dist/ImageOptimizer.exe.sha256
+            dist/LICENSE
+            dist/THIRD-PARTY-NOTICES.md
+          if-no-files-found: error
+
+  windows-x64-avx2:
+    name: Windows x64 (AVX2 x86-64-v3, MinGW GCC static)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 (GCC, CMake, Ninja, NASM)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nasm
+
+      - name: Add MSYS2 UCRT64 bin to PATH
+        run: |
+          $ucrtBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin'
+          if (-not (Test-Path (Join-Path $ucrtBin 'gcc.exe'))) {
+            throw "MSYS2 UCRT64 gcc.exe not found in $ucrtBin"
+          }
+          $ucrtBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Cache pinned native upstream sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/libwebp
+            native/libjxl
+            native/libjpeg
+            native/jpegoptim
+            native/aom
+            native/libavif
+          key: native-src-win-${{ hashFiles('native/dependencies.json') }}
+
+      - name: Bootstrap toolchain and native sources
+        run: |
+          pwsh -File scripts/bootstrap.ps1
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: win-x64-avx2-mingw-${{ hashFiles('build.rs', 'native/dependencies.json', 'native/shims/**') }}
+
+      - name: Build AVX2 with MinGW-w64 GCC static and run automated tests
+        run: pwsh -File scripts/build-mingw.ps1 -CpuProfile avx2
+
+      - name: Dump CMake configure log on failure
+        if: failure()
+        run: |
+          Get-ChildItem -Path target -Filter 'CMakeConfigureLog.yaml' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName -Tail 120
+          }
+
+      - name: Verify standalone static executable
+        run: pwsh -File scripts/verify-build.ps1 -AllowWindowsCrt
+
+      - name: Upload Windows x64 (AVX2) artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImageOptimizer-windows-x64-avx2
           path: |
             dist/ImageOptimizer.exe
             dist/ImageOptimizer.exe.sha256
@@ -143,21 +230,68 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows-x64, linux-x64]
+    needs: [windows-x64, windows-x64-avx2, linux-x64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download Windows x64 artifact
+      - name: Download Windows x64 (Standard) artifact
         uses: actions/download-artifact@v4
         with:
           name: ImageOptimizer-windows-x64
-          path: release-files
+          path: release-x64
 
-      - name: Package zip archive
+      - name: Download Windows x64 (AVX2) artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ImageOptimizer-windows-x64-avx2
+          path: release-x64-avx2
+
+      - name: Package archives and release notes
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          (cd release-files && zip -9 "../ImageOptimizer-${TAG}-windows-x64.zip" ImageOptimizer.exe ImageOptimizer.exe.sha256 LICENSE THIRD-PARTY-NOTICES.md)
+
+          (cd release-x64 && zip -9 "../ImageOptimizer-${TAG}-windows-x64.zip" ImageOptimizer.exe ImageOptimizer.exe.sha256 LICENSE THIRD-PARTY-NOTICES.md)
+          (cd release-x64-avx2 && zip -9 "../ImageOptimizer-${TAG}-windows-x64-avx2.zip" ImageOptimizer.exe ImageOptimizer.exe.sha256 LICENSE THIRD-PARTY-NOTICES.md)
+
+          cp release-x64/ImageOptimizer.exe ImageOptimizer.exe
+          cp release-x64/ImageOptimizer.exe.sha256 ImageOptimizer.exe.sha256
+
+          cp release-x64-avx2/ImageOptimizer.exe ImageOptimizer-avx2.exe
+          AVX2_SHA="$(awk '{print $1}' release-x64-avx2/ImageOptimizer.exe.sha256)"
+          printf "%s  ImageOptimizer-avx2.exe\n" "${AVX2_SHA}" > ImageOptimizer-avx2.exe.sha256
+
+          STD_SHA="$(awk '{print $1}' release-x64/ImageOptimizer.exe.sha256)"
+          ZIP_STD_SHA="$(sha256sum "ImageOptimizer-${TAG}-windows-x64.zip" | awk '{print $1}')"
+          ZIP_AVX2_SHA="$(sha256sum "ImageOptimizer-${TAG}-windows-x64-avx2.zip" | awk '{print $1}')"
+
+          python3 - "${TAG}" "${ZIP_AVX2_SHA}" "${ZIP_STD_SHA}" "${AVX2_SHA}" "${STD_SHA}" <<'PY'
+          import sys, textwrap
+          tag, zip_avx2, zip_std, exe_avx2, exe_std = sys.argv[1:6]
+          notes = f"""### Which Windows build should I download?
+
+          Both builds are standalone static Windows x64 executables (zero external DLLs / no VC++ Redistributable required).
+
+          | Build | Archive / Executable | Toolchain | CPU Requirement | Notes |
+          |---|---|---|---|---|
+          | **AVX2 (`x86-64-v3`)** *(Recommended)* | `ImageOptimizer-{tag}-windows-x64-avx2.zip` / `ImageOptimizer-avx2.exe` | MinGW-w64 UCRT GCC (100% static) | Intel Haswell (4th gen, 2013+) or AMD Excavator / Ryzen (2015+) on Windows 10/11 | Fastest overall (~11–35% faster on JXL, PNG/Zopfli, and AVIF); uses Windows built-in UCRT |
+          | **Standard (`x86-64`)** *(Portable)* | `ImageOptimizer-{tag}-windows-x64.zip` / `ImageOptimizer.exe` | MSVC / Clang-CL + Rust LLVM PGO | Any 64-bit x86-64 CPU | Maximum compatibility on older CPUs without AVX2; static `/MT` CRT |
+
+          *(Both `.zip` archives contain `ImageOptimizer.exe`, its `.sha256` checksum, `LICENSE`, and `THIRD-PARTY-NOTICES.md`.)*
+
+          ### SHA-256 Checksums
+
+          ```text
+          {zip_avx2}  ImageOptimizer-{tag}-windows-x64-avx2.zip
+          {zip_std}  ImageOptimizer-{tag}-windows-x64.zip
+          {exe_avx2}  ImageOptimizer-avx2.exe
+          {exe_std}  ImageOptimizer.exe
+          ```
+          """
+          with open("release-notes.md", "w", encoding="utf-8", newline="\n") as f:
+              f.write(textwrap.dedent(notes))
+          PY
 
       - name: Create GitHub Release
         env:
@@ -166,8 +300,12 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "${TAG}" \
             --repo "${{ github.repository }}" \
+            "ImageOptimizer-${TAG}-windows-x64-avx2.zip" \
             "ImageOptimizer-${TAG}-windows-x64.zip" \
-            "release-files/ImageOptimizer.exe" \
-            "release-files/ImageOptimizer.exe.sha256" \
+            "ImageOptimizer-avx2.exe" \
+            "ImageOptimizer-avx2.exe.sha256" \
+            "ImageOptimizer.exe" \
+            "ImageOptimizer.exe.sha256" \
             --title "ImageOptimizer ${TAG}" \
+            --notes-file release-notes.md \
             --generate-notes

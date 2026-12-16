@@ -13,9 +13,14 @@
   (copy only dist/ImageOptimizer.exe and use -ExePath) to prove the "no installation required" claim.
 .PARAMETER ExePath
   Executable to verify (default: dist/ImageOptimizer.exe).
+.PARAMETER AllowWindowsCrt
+  Allow Windows 10/11 built-in UCRT/MSVCRT DLLs (for static MinGW-w64 UCRT builds); still forbids VC++/MinGW/codec DLLs.
 #>
 [CmdletBinding()]
-param([string]$ExePath = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..')).Path 'dist/ImageOptimizer.exe'))
+param(
+    [string]$ExePath = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..')).Path 'dist/ImageOptimizer.exe'),
+    [switch]$AllowWindowsCrt
+)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 $failed = $false
@@ -46,7 +51,11 @@ $allowed = @(
     'iphlpapi.dll','netapi32.dll','psapi.dll','powrprof.dll','pdh.dll','wbemuuid.dll',
     'ntmarta.dll','propsys.dll','gdi32.dll','cfgmgr32.dll','setupapi.dll','version.dll','winmm.dll'
 )
-$forbidden = '^(vcruntime|msvcp|vcomp|concrt|msvcr|ucrtbase|api-ms-win-crt|libjxl|libwebp|libjpeg|jpeg|webp|jxl|libsharpyuv|brotli|hwy|libavif|avif|libaom|aom|libgcc|libstdc|libwinpthread)'
+$forbidden = if ($AllowWindowsCrt) {
+    '^(vcruntime|msvcp|vcomp|concrt|msvcr[0-9]|libjxl|libwebp|libjpeg|jpeg|webp|jxl|libsharpyuv|brotli|hwy|libavif|avif|libaom|aom|libgcc|libstdc|libwinpthread)'
+} else {
+    '^(vcruntime|msvcp|vcomp|concrt|msvcr|ucrtbase|api-ms-win-crt|libjxl|libwebp|libjpeg|jpeg|webp|jxl|libsharpyuv|brotli|hwy|libavif|avif|libaom|aom|libgcc|libstdc|libwinpthread)'
+}
 try {
     Enter-MsvcEnvironment
     $out = & dumpbin.exe /nologo /dependents $ExePath
@@ -54,9 +63,13 @@ try {
     Write-Host ('    imports: ' + ($dlls -join ', '))
     foreach ($d in $dlls) {
         if ($d -match $forbidden) { Fail "forbidden runtime/codec dependency: $d" }
+        elseif ($AllowWindowsCrt -and ($d -eq 'ucrtbase.dll' -or $d -eq 'msvcrt.dll' -or $d -match '^api-ms-win-crt-')) { continue }
         elseif ($allowed -notcontains $d -and $d -notmatch '^api-ms-win-(core|eventing|security|shcore|service)') { Fail "unexpected dependency (review): $d" }
     }
-    if (-not $failed) { Write-Ok 'only Windows system DLLs are imported (static CRT, static codecs)' }
+    if (-not $failed) {
+        if ($AllowWindowsCrt) { Write-Ok 'only Windows system and built-in UCRT DLLs are imported (static MinGW C++/pthreads, static codecs)' }
+        else { Write-Ok 'only Windows system DLLs are imported (static CRT, static codecs)' }
+    }
 } catch { Fail "dumpbin check could not run: $($_.Exception.Message)" }
 
 # 3. no process spawning in the sources

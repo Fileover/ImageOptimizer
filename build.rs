@@ -16,6 +16,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -37,6 +38,10 @@ fn main() {
     println!("cargo:rerun-if-changed=native/shims");
     println!("cargo:rerun-if-changed=native/dependencies.json");
     println!("cargo:rerun-if-env-changed=IMAGEOPTIMIZER_CPU");
+    println!("cargo:rerun-if-env-changed=IMAGEOPTIMIZER_NATIVE_CACHE_DIR");
+    println!("cargo:rerun-if-env-changed=IMAGEOPTIMIZER_STATIC_MINGW");
+    println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rerun-if-env-changed=CXX");
 
     let cpu_flag = native_cpu_flag(is_msvc);
 
@@ -140,7 +145,9 @@ fn main() {
             .define("AVIF_LIBXML2", "OFF")
             .define("AVIF_BUILD_APPS", "OFF")
             .define("AVIF_BUILD_TESTS", "OFF")
-            .define("AVIF_ENABLE_WERROR", "OFF");
+            .define("AVIF_ENABLE_WERROR", "OFF")
+            // Build `avif` directly (outputs avif_internal); avoids merge_static_libs calling `llvm-lib -M` on clang-cl.
+            .build_target("avif");
     });
 
     // ------------------------------------------------------------------ shims
@@ -180,26 +187,55 @@ fn main() {
     // Link order matters for GNU ld: dependents first, then their dependencies.
     link_named(&jxl.libs, &["jxl_threads", "jxl", "jxl_cms", "skcms"], is_msvc);
     link_named(&jxl.libs, &["brotlienc", "brotlidec", "brotlicommon", "hwy"], is_msvc);
-    link_named(&avif.libs, &["avif"], is_msvc);
+    link_named(&avif.libs, &["avif_internal"], is_msvc);
     link_named(&aom.libs, &["aom"], is_msvc);
     link_named(&webp.libs, &["webpmux", "webpdemux", "webp", "sharpyuv"], is_msvc);
     link_named(&moz.libs, &["jpeg"], is_msvc);
 
     match target_os.as_str() {
         "linux" | "android" => println!("cargo:rustc-link-lib=stdc++"),
-        "windows" if !is_msvc => println!("cargo:rustc-link-lib=stdc++"),
+        "windows" if !is_msvc => {
+            if env::var("IMAGEOPTIMIZER_STATIC_MINGW").as_deref() == Ok("1") {
+                for archive in ["libstdc++.a", "libwinpthread.a"] {
+                    if let Some(dir) = gcc_print_lib_dir(archive) {
+                        println!("cargo:rustc-link-search=native={}", dir.display());
+                    }
+                }
+                println!("cargo:rustc-link-lib=static=stdc++");
+                println!("cargo:rustc-link-lib=static=winpthread");
+                println!("cargo:rustc-link-arg=-static-libgcc");
+            } else {
+                println!("cargo:rustc-link-lib=stdc++");
+            }
+        }
         "macos" | "ios" => println!("cargo:rustc-link-lib=c++"),
         _ => {} // MSVC: the C++ runtime is linked statically through /MT
     }
 }
 
-/// Optional CPU tuning for native C/C++ dependencies via IMAGEOPTIMIZER_CPU=native|avx2.
+fn gcc_print_lib_dir(archive: &str) -> Option<PathBuf> {
+    let out = Command::new("gcc")
+        .arg(format!("-print-file-name={archive}"))
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if path.is_file() {
+        path.parent().map(Path::to_path_buf)
+    } else {
+        None
+    }
+}
+
+/// Optional CPU tuning for native C/C++ dependencies via IMAGEOPTIMIZER_CPU=native|avx2|x86-64-v3.
 fn native_cpu_flag(is_msvc: bool) -> Option<&'static str> {
     let v = env::var("IMAGEOPTIMIZER_CPU").ok()?;
     match (v.trim().to_ascii_lowercase().as_str(), is_msvc) {
-        ("native" | "avx2", true) => Some("/arch:AVX2"),
+        ("native" | "avx2" | "x86-64-v3", true) => Some("/arch:AVX2"),
         ("native", false) => Some("-march=native"),
-        ("avx2", false) => Some("-march=x86-64-v3"),
+        ("avx2" | "x86-64-v3", false) => Some("-march=x86-64-v3"),
         _ => None,
     }
 }
@@ -257,9 +293,14 @@ fn cmake_static(
     is_msvc: bool,
     configure: impl FnOnce(&mut cmake::Config),
 ) -> Built {
-    // Every library gets its own build/install tree below OUT_DIR (the install prefix is set
-    // by the cmake crate to that tree; never override it - it must stay inside OUT_DIR).
-    let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join(name);
+    // Reuse a caller-managed native build cache (e.g., across Rust PGO stages) when configured.
+    let root = env::var("IMAGEOPTIMIZER_NATIVE_CACHE_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var("OUT_DIR").unwrap()));
+    let dest = root.join(name);
+    let _ = fs::create_dir_all(&dest);
     let mut cfg = cmake::Config::new(src);
     cfg.out_dir(&dest).profile("Release")
         .define("BUILD_SHARED_LIBS", "OFF")
@@ -268,10 +309,26 @@ fn cmake_static(
         // executable does not need the Visual C++ Redistributable.
         .define("CMAKE_POLICY_DEFAULT_CMP0091", "NEW")
         // CMake 4.x removed compatibility with cmake_minimum_required < 3.5 (used by MozJPEG 4.1.5).
-        .define("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
+        .define("CMAKE_POLICY_VERSION_MINIMUM", "3.5")
+        // Avoid C++20 module dependency scanning errors with clang-cl + Ninja on CMake 3.28+.
+        .define("CMAKE_CXX_SCAN_FOR_MODULES", "OFF");
+    if let Ok(cc) = env::var("CC") {
+        let cc = cc.trim();
+        if !cc.is_empty() {
+            cfg.define("CMAKE_C_COMPILER", cc.replace('\\', "/"));
+        }
+    }
+    if let Ok(cxx) = env::var("CXX") {
+        let cxx = cxx.trim();
+        if !cxx.is_empty() {
+            cfg.define("CMAKE_CXX_COMPILER", cxx.replace('\\', "/"));
+        }
+    }
     if is_msvc {
         cfg.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreaded");
         cfg.static_crt(true);
+        // cmake-rs overrides CMake's default /EHsc; clang-cl rejects MSVC STL headers without it.
+        cfg.cxxflag("/EHsc");
     } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         // MinGW GCC on Win64 has 16-byte stack alignment; avoid 32-byte aligned AVX2 spills (GCC PR54412).
         cfg.cflag("-Wa,-muse-unaligned-vector-move")

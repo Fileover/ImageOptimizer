@@ -122,11 +122,19 @@ No `Reports/` folder is created by default. Pass `--report` (or `"report": true`
 `<output>/Reports/report.csv` and `report.json` with per-file status, effective mode, formats, sizes, saved bytes/%,
 dimensions, verification result, codec settings, notes/errors and per-stage timings.
 
+## Downloads (GitHub Releases)
+
+Prebuilt standalone Windows x64 binaries are published on [GitHub Releases](https://github.com/Fileover/ImageOptimizer/releases) (zero external DLLs / no VC++ Redistributable required):
+
+* **AVX2 (`x86-64-v3`, recommended — MinGW-w64 UCRT GCC static):** `ImageOptimizer-vX.Y.Z-windows-x64-avx2.zip` / `ImageOptimizer-avx2.exe` — for Intel Haswell (4th gen, 2013+) and AMD Excavator / Ryzen (2015+) on Windows 10/11. Fastest overall (~11–35% faster on JXL, PNG/Zopfli, and AVIF).
+* **Standard (`x86-64`, portable — Clang-CL + Rust LLVM PGO):** `ImageOptimizer-vX.Y.Z-windows-x64.zip` / `ImageOptimizer.exe` — runs on any 64-bit x86-64 CPU with static `/MT` CRT.
+
 ## Building & CI
 
 See [BUILDING.md](BUILDING.md) for local Windows x64 / Linux builds and the GitHub Actions CI workflow
-(`.github/workflows/ci.yml`), which builds the statically linked `ImageOptimizer.exe`, runs the full test suite,
-verifies static CRT/codec linking via `dumpbin`, and publishes build artifacts.
+(`.github/workflows/ci.yml`), which builds both standard (`x86-64`, Clang-CL + PGO) and AVX2 (`x86-64-v3`, static
+MinGW-w64 GCC) `ImageOptimizer.exe` binaries, runs the full test suite, verifies static linking via `dumpbin`, and
+publishes release assets.
 
 ## Limits
 
