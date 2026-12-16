@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 — 2026-12-16
+* Added dual Windows x64 release builds in CI and GitHub Releases:
+  * **AVX2 (`x86-64-v3`, recommended):** standalone 100% static MinGW-w64 UCRT GCC build (`libstdc++`, `libgcc`,
+    `libwinpthread`, and all codecs linked statically; uses Windows 10/11 built-in UCRT) — **~11–35% faster**
+    across JXL (`libjxl`/`brotli`), PNG (`oxipng`/`zopfli`/`libdeflate`), and AVIF with byte-identical output.
+  * **Standard (`x86-64`, portable):** standalone MSVC / Clang-CL 22 + 2-stage Rust LLVM PGO build with static
+    `/MT` CRT for maximum compatibility on older CPUs without AVX2.
+* Added `scripts/build-mingw.ps1`, `-ClangCl` / `-CpuProfile` / `-Pgo` options in `scripts/build.ps1`, static MinGW
+  linking support and native cache reuse in `build.rs`, and `-AllowWindowsCrt` mode in `scripts/verify-build.ps1`.
+* Returned `std::process::ExitCode` from `main()` instead of calling `std::process::exit()` so CRT `atexit` hooks
+  (including LLVM PGO profile flushing) run cleanly on exit.
+
 ## 0.2.0 — 2026-12-08
 * Added native static AVIF decode and encode support via `libavif` 1.4.2 + `libaom` 3.14.1 (zero external DLLs).
 * Added ISO BMFF `ftyp` (`avif`/`avis`) signature detection with 8/10/12-bit still image decoding, animated AVIF
